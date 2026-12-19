@@ -1,3 +1,4 @@
+/* QLKTX Archive Cloud-authoritative patch 2026-12-19: late override + push dispatchers + conflict guard. */
 /* QLKTX Stage 93 - nonminified ordered classic script bundle; generated from original sources. */
 
 ;
@@ -103,11 +104,39 @@ async function ktxSaveWorkerAtomic122(w,patch,action,detail,meta={}){
   addHistory(after,tp,`${tp==='TRANSFER_KTX'?'Chuyển KTX':'Chuyển phòng'}: ${oldLoc} → ${newLoc}${meta.note?' · '+meta.note:''}`,{from:{ktx:K(original),day:D(original),room:R(original)||''},to:{ktx:K(after),day:D(after),room:R(after)||''},note:meta.note||''});
  }
  if(action==='UPDATE')addHistory(after,'UPDATE',detail);
- const {data,error}=await sb.rpc('ktx_update_worker_atomic_v122',{
+ // Prefer the atomic RPC, but older deployments can expose this RPC only to Admin.
+ // A scoped staff/manager may still be allowed to UPDATE their own worker via RLS.
+ // In that case, fall back to an optimistic compare-and-swap at row level; never
+ // upsert, never skip RLS, and never show success before a confirmed Cloud readback.
+ let rpcError=null;
+ let rpcResult=null;
+ try{
+  const result=await sb.rpc('ktx_update_worker_atomic_v122',{
    p_worker_id:id,p_expected:original,p_new:after,p_action:action,p_detail:detail
- });
- if(error)throw new Error(error.message||'RPC cập nhật công nhân thất bại');
- if(!data||data.ok!==true)throw new Error('Supabase không xác nhận thao tác cập nhật.');
+  });
+  rpcError=result.error||null;
+  rpcResult=result.data;
+ }catch(e){rpcError=e;}
+ const rpcDenied=rpcError&&(/42501|42883|PGRST202|PGRST301|permission denied|not allowed|does not exist|not found|not granted|could not find the function/i.test(String(rpcError.code||'')+' '+String(rpcError.message||'')));
+ // A rejected RPC must never cause a blind second write. Only a known
+ // "missing RPC / execute not permitted" case may use RLS-protected CAS.
+ if(rpcError&&!rpcDenied)throw new Error('Supabase không chấp nhận chuyển phòng: '+String(rpcError.message||rpcError));
+ if(!rpcError&&(rpcResult===false||rpcResult?.ok===false))throw new Error('Supabase từ chối cập nhật công nhân. Không thay đổi dữ liệu trên thiết bị.');
+ if(rpcDenied){
+  if(typeof syncCanWrite==='function'&&!syncCanWrite('workers'))throw new Error('Tài khoản không có quyền ghi công nhân trên Supabase.');
+  // Verify that worker source is within the already-established transfer scope.
+  // Do not expand cross-KTX permissions or the assigned-day constraints.
+  if(typeof can==='function'&&!can('transfer',w))throw new Error('Không có quyền chuyển phòng hồ sơ này.');
+  const updater={payload:after,updated_at:new Date().toISOString(),updated_by:syncActor()};
+  const {data:rows,error:directError}=await sb.from('ktx_workers')
+    .update(updater)
+    .eq('record_id',id)
+    .eq('payload',JSON.stringify(original))
+    .select('record_id,payload');
+  if(directError)throw new Error('RPC chuyển phòng bị hạn chế và Supabase không cho phép cập nhật theo RLS: '+directError.message);
+  if(!Array.isArray(rows)||rows.length!==1)
+   throw new Error('Supabase không xác nhận cập nhật. Hồ sơ có thể đã đổi trên thiết bị khác hoặc tài khoản thiếu quyền RLS. Hãy tải mới từ Cloud.');
+ }
  const {data:readback,error:readErr}=await sb.from('ktx_workers').select('record_id,payload').eq('record_id',id).maybeSingle();
  if(readErr)throw new Error('Cloud đã nhận yêu cầu nhưng chưa đọc lại được dữ liệu: '+readErr.message);
  if(!readback||!readback.payload)throw new Error('Không xác minh được hồ sơ vừa cập nhật trên Supabase.');
@@ -189,7 +218,7 @@ function alertCenterPage(){const L=issueList(),U=unreadIssues(),sevs=s=>L.filter
 if($('aqdX'))$('aqdX').onclick=closeAlertQuickDrawer;if($('aqdReadAll'))$('aqdReadAll').onclick=markAllAlertsRead;if($('aqdCenter'))$('aqdCenter').onclick=()=>{closeAlertQuickDrawer();go('alerts')};if(!window.__aqdOutsideBound){window.__aqdOutsideBound=true;document.addEventListener('click',e=>{const box=$('alertQuickDrawer'),bell=$('alertFloat');if(!box||!box.classList.contains('open'))return;if(box.contains(e.target)||(bell&&bell.contains(e.target)))return;closeAlertQuickDrawer()})}
 
 // Bổ sung "Việc cần xử lý hôm nay" và bộ lọc phòng vào Tổng quan.
-const _home73=home;home=function(){_home73();if(!$('home')||!W.length)return;const issues=issueList(),unread=unreadIssues(),rs=rooms(vis()),over=rs.filter(r=>r.n>CAP).length,missing=W.filter(w=>!w.cccd||!w.sdt).length,exp=W.filter(w=>w.tv&&w.tv.to&&String(w.tv.to).slice(0,10)<ldy()).length;const box=document.createElement('div');box.className='today-box';box.innerHTML=`<b>Việc cần xử lý hôm nay</b><span class="today-chip ${missing?'hot':''}">${missing} hồ sơ thiếu CCCD/SĐT</span><span class="today-chip ${over?'hot':''}">${over} phòng quá tải</span><span class="today-chip ${exp?'hot':''}">${exp} tạm vắng hết hạn</span><button class="btn s sm go-alert">Xem cảnh báo${unread.length?` (${unread.length} mới)`:''}</button>`;const first=$('home').firstElementChild;if(first)first.before(box);box.querySelector('.go-alert').onclick=()=>go('alerts');updateAlertBadges();
+const _home73=home;home=function(){_home73();if(!$('home')||!W.length)return;const issues=issueList(),unread=unreadIssues(),rs=rooms(vis()),over=rs.filter(r=>r.n>CAP).length,missing=W.filter(w=>miss(w)).length,exp=W.filter(w=>w.tv&&w.tv.to&&String(w.tv.to).slice(0,10)<ldy()).length;const box=document.createElement('div');box.className='today-box';box.innerHTML=`<b>Việc cần xử lý hôm nay</b><span class="today-chip ${missing?'hot':''}">${missing} hồ sơ thiếu thông tin</span><span class="today-chip ${over?'hot':''}">${over} phòng quá tải</span><span class="today-chip ${exp?'hot':''}">${exp} tạm vắng hết hạn</span><button class="btn s sm go-alert">Xem cảnh báo${unread.length?` (${unread.length} mới)`:''}</button>`;const first=$('home').firstElementChild;if(first)first.before(box);box.querySelector('.go-alert').onclick=()=>go('alerts');updateAlertBadges();
  const head=$('home').querySelector('.roommap-head');if(head&&!head.querySelector('.room-filterbar')){const bar=document.createElement('div');bar.className='room-filterbar';bar.innerHTML=[['all','Tất cả'],['free5','Còn ≥5 chỗ'],['low','Còn 1–3 chỗ'],['full','Đã đầy'],['over','Quá tải']].map(([v,l])=>`<button data-rf="${v}" class="${ROOM_FILTER===v?'on':''}">${l}</button>`).join('');head.querySelector('div')?.appendChild(bar);bar.querySelectorAll('[data-rf]').forEach(b=>b.onclick=()=>{ROOM_FILTER=b.dataset.rf;applyRoomFilter73()})}applyRoomFilter73();
  document.querySelectorAll('#home .room-cell').forEach(c=>{const locked=roomLocked(c.dataset.k,c.dataset.d,c.dataset.r);c.classList.toggle('locked',locked);if(locked)c.title+=' · PHÒNG ĐANG KHÓA'})}
 function applyRoomFilter73(){document.querySelectorAll('#home .room-filterbar [data-rf]').forEach(b=>b.classList.toggle('on',b.dataset.rf===ROOM_FILTER));document.querySelectorAll('#home .room-cell').forEach(c=>{const l=W.filter(w=>K(w)==c.dataset.k&&D(w)==c.dataset.d&&String(R(w))===String(c.dataset.r)),n=l.length,free=Math.max(0,CAP-n);let show=ROOM_FILTER==='all'||(ROOM_FILTER==='free5'&&free>=5)||(ROOM_FILTER==='low'&&free>=1&&free<=3)||(ROOM_FILTER==='full'&&n===CAP)||(ROOM_FILTER==='over'&&n>CAP);c.style.display=show?'':'none'})}
@@ -204,11 +233,26 @@ const _view73=view;view=function(w){_view73(w);if(!$('vb'))return;const h=timeli
 function tr218Norm(v){return sa(String(v||''));}
 function tr218Room(v){const t=tr218Norm(v).replace(/^(phong|p)\s*/, '').replace(/\s+/g,'');return /^0*\d+$/.test(t)?String(parseInt(t,10)):t;}
 function tr218People(k,d,r,excludeId){return W.filter(x=>x&&x.id!==excludeId&&tr218Norm(K(x))===tr218Norm(k)&&tr218Norm(D(x))===tr218Norm(d)&&tr218Room(R(x))===tr218Room(r));}
-function transferRoomCandidates(k,d,w){const out=[];for(let i=1;i<=15;i++){const r=String(i),people=tr218People(k,d,r,w&&w.id),n=people.length,free=Math.max(0,CAP-n),locked=roomLocked(k,d,r),mode=roomMode(k,d,r,people),mismatch=!!(w&&((mode==='male'&&isNu(w.gt))||(mode==='female'&&isNam(w.gt))));out.push({r,n,free,locked,mode,mismatch})}return out}
-function renderTransferRooms(){if(!TRANSFER_W)return;const k=$('trKtx').value,d=$('trDay').value,grid=$('trRoomGrid'),sum=$('trRoomSummary'),cur=$('trRoom').value,list=transferRoomCandidates(k,d,TRANSFER_W),visible=list.filter(x=>x.n>0),canUse=x=>!x.locked;if(sum)sum.textContent=`${visible.filter(canUse).length} phòng có thể chọn / ${list.length} phòng (quá 20 người chỉ cảnh báo)`;const cap=$('trCapText');if(cap)cap.textContent=`Định mức ${CAP||20} người/phòng`;const roomSelect=$('trRoomSelect');if(roomSelect){roomSelect.innerHTML='<option value="">— Chọn Phòng —</option>'+visible.filter(x=>!x.locked).map(x=>'<option value="'+x.r+'" '+(x.r===cur?'selected':'')+'>Phòng '+x.r+' · '+x.n+'/'+CAP+' người</option>').join('');roomSelect.value=visible.some(x=>x.r===cur&&!x.locked)?cur:'';roomSelect.onchange=()=>{$('trRoom').value=roomSelect.value;renderTransferRooms()};}if(!visible.some(x=>x.r===cur&&canUse(x)))$('trRoom').value='';grid.innerHTML=(visible.length?visible:[]).map(x=>{const unavailable=!canUse(x),status=x.n>CAP?'Quá tải':x.n===CAP?'Đủ định mức':x.free<=3?'Sắp đầy':'Còn trống',band=x.n>CAP?'over':x.n===CAP?'full':x.free<=3?'near':'available';return `<button type="button" class="transfer-room-card ${$('trRoom').value===x.r?'on':''} ${unavailable?'tr218-disabled':''} ${x.n===0?'tr218-empty':x.free<=3?'tr218-low':''} ${x.mismatch?'compat-warn':''}" data-ktx-room-used="${x.n}" data-ktx-room-band="${x.n<=6?'low':x.n<=14?'medium':x.n<=19?'high':x.n===20?'full':'critical'}" data-tr-room="${x.r}" ${unavailable?'disabled':''} data-occupancy="${band}" title="P.${x.r} · ${x.n}/${CAP} người · còn ${x.free} chỗ${x.locked?' · Đang khóa':''}${x.mismatch?' · Cảnh báo giới tính phòng':''}"><div class="tr2214-title"><strong>P.${x.r}</strong><em class="tr175-status tr175-${band}">${esc(status)}</em></div><span class="tr175-count">${x.n}/${CAP} người · Trống ${x.free}</span></button>`}).join('')||(visible.length?'':'<div class="transfer-empty-hint">Dãy này chưa có phòng nào đang có người. Không có phòng đích phù hợp để chuyển.</div>');grid.querySelectorAll('[data-tr-room]').forEach(b=>b.onclick=()=>{$('trRoom').value=b.dataset.trRoom;renderTransferRooms()});transferInfo()}
-async function openTransfer(w){if(!can('transfer',w))return alert('Bạn không có quyền chuyển phòng công nhân này.');/* STEP239: Không chặn mở hộp chuyển phòng bằng lượt tải toàn bộ Supabase; sử dụng W đang tải trong phiên. */TRANSFER_W=w;const old=`${K(w)} · ${D(w)} · P.${R(w)||'—'}`;$('transferSub').textContent=`${w.name}${w.mnv?' · MNV '+w.mnv:''}`;$('transferCurrent').innerHTML=`<div class="tr227-location"><b>Phòng hiện tại</b><span>${esc(old)}</span></div><span class="tr227-gender">${esc(w.gt||'Chưa xác định giới tính')}</span>`;(function(){const c=window.KTX_GLOBAL_CONFIG||{};const available=new Set(['KTX 1','KTX 2']);(c.sites||[]).forEach(site=>{if(Number(site.number)>=1)available.add('KTX '+Number(site.number))});(typeof W!=='undefined'?W:[]).forEach(person=>{const val=String(K(person)||'').trim();if(/^KTX\s+\d+$/i.test(val))available.add(val)});available.add(K(w));const el=$('trKtx');el.innerHTML=[...available].sort((a,b)=>Number(a.match(/\d+/)?.[0]||0)-Number(b.match(/\d+/)?.[0]||0)).map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('')})();$('trKtx').value=K(w);$('trDay').value='Dãy 1';$('trRoom').value='';$('trNote').value='';renderTransferRooms();const dlg=$('transferDlg');if(!dlg.open)dlg.showModal()}
+function transferRoomCandidates(k,d,w){
+ const inventory=window.KTX_ROOM_USAGE?.all?.()||[];
+ const norm=v=>String(v??'').trim().replace(/^P(?:hòng)?\.?\s*/i,'').replace(/^0+(?=\d)/,'');
+ const matching=inventory.filter(x=>String(x.ktx||'').trim()===String(k).trim()&&String(x.day||'').trim()===String(d).trim());
+ const declared=new Map(matching.map(x=>[norm(x.room),x]));
+ const roomIds=new Set([...Array(15)].map((_,i)=>String(i+1)));
+ matching.forEach(x=>roomIds.add(norm(x.room)));
+ W.forEach(x=>{if(tr218Norm(K(x))===tr218Norm(k)&&tr218Norm(D(x))===tr218Norm(d))roomIds.add(tr218Room(R(x)))});
+ return [...roomIds].filter(Boolean).sort((a,b)=>Number(a)-Number(b)).map(r=>{
+  const people=tr218People(k,d,r,w&&w.id),n=people.length,free=Math.max(0,CAP-n),purpose=declared.get(r),special=!!purpose&&['warehouse','medical','isolation','other'].includes(String(purpose.kind||''));
+  const locked=roomLocked(k,d,r)||(special&&n===0),mode=roomMode(k,d,r,people);
+  const mismatch=!!(w&&((mode==='male'&&isNu(w.gt))||(mode==='female'&&isNam(w.gt))));
+  return {r,n,free,locked,mode,mismatch,declared:!!purpose,special};
+ });
+}
+function renderTransferRooms(){if(!TRANSFER_W)return;const k=$('trKtx').value,d=$('trDay').value,grid=$('trRoomGrid'),sum=$('trRoomSummary'),cur=$('trRoom').value,list=transferRoomCandidates(k,d,TRANSFER_W),visible=list.filter(x=>x.n>0||x.declared),canUse=x=>!x.locked;if(sum)sum.textContent=`${visible.filter(canUse).length} phòng có thể chọn / ${list.length} phòng (quá 20 người chỉ cảnh báo)`;const cap=$('trCapText');if(cap)cap.textContent=`Định mức ${CAP||20} người/phòng`;const roomSelect=$('trRoomSelect');if(roomSelect){roomSelect.innerHTML='<option value="">— Chọn Phòng —</option>'+visible.filter(x=>!x.locked).map(x=>'<option value="'+x.r+'" '+(x.r===cur?'selected':'')+'>Phòng '+x.r+' · '+x.n+'/'+CAP+' người</option>').join('');roomSelect.value=visible.some(x=>x.r===cur&&!x.locked)?cur:'';roomSelect.onchange=()=>{$('trRoom').value=roomSelect.value;renderTransferRooms()};}if(!visible.some(x=>x.r===cur&&canUse(x)))$('trRoom').value='';grid.innerHTML=(visible.length?visible:[]).map(x=>{const unavailable=!canUse(x),status=x.n>CAP?'Quá tải':x.n===CAP?'Đủ định mức':x.free<=3?'Sắp đầy':'Còn trống',band=x.n>CAP?'over':x.n===CAP?'full':x.free<=3?'near':'available';return `<button type="button" class="transfer-room-card ${$('trRoom').value===x.r?'on':''} ${unavailable?'tr218-disabled':''} ${x.n===0?'tr218-empty':x.free<=3?'tr218-low':''} ${x.mismatch?'compat-warn':''}" data-ktx-room-used="${x.n}" data-ktx-room-band="${x.n<=6?'low':x.n<=14?'medium':x.n<=19?'high':x.n===20?'full':'critical'}" data-tr-room="${x.r}" ${unavailable?'disabled':''} data-occupancy="${band}" title="P.${x.r} · ${x.n}/${CAP} người · còn ${x.free} chỗ${x.locked?' · Đang khóa':''}${x.mismatch?' · Cảnh báo giới tính phòng':''}"><div class="tr2214-title"><strong>P.${x.r}</strong><em class="tr175-status tr175-${band}">${esc(status)}</em></div><span class="tr175-count">${x.n}/${CAP} người · Trống ${x.free}</span></button>`}).join('')||(visible.length?'':'<div class="transfer-empty-hint">Dãy này chưa có phòng nào đang có người. Không có phòng đích phù hợp để chuyển.</div>');grid.querySelectorAll('[data-tr-room]').forEach(b=>b.onclick=()=>{$('trRoom').value=b.dataset.trRoom;renderTransferRooms()});transferInfo()}
+async function openTransfer(w){if(!can('transfer',w))return alert('Bạn không có quyền chuyển phòng công nhân này.');/* STEP239: Không chặn mở hộp chuyển phòng bằng lượt tải toàn bộ Supabase; sử dụng W đang tải trong phiên. */TRANSFER_W=w;const old=`${K(w)} · ${D(w)} · P.${R(w)||'—'}`;$('transferSub').textContent=`${w.name}${w.mnv?' · MNV '+w.mnv:''}`;$('transferCurrent').innerHTML=`<div class="tr227-location"><b>Phòng hiện tại</b><span>${esc(old)}</span></div><span class="tr227-gender">${esc(w.gt||'Chưa xác định giới tính')}</span>`;(function(){const c=window.KTX_GLOBAL_CONFIG||{};const available=new Set(['KTX 1','KTX 2']);(c.sites||[]).forEach(site=>{if(Number(site.number)>=1)available.add('KTX '+Number(site.number))});(typeof W!=='undefined'?W:[]).forEach(person=>{const val=String(K(person)||'').trim();if(/^KTX\s+\d+$/i.test(val))available.add(val)});available.add(K(w));const el=$('trKtx');el.innerHTML=[...available].sort((a,b)=>Number(a.match(/\d+/)?.[0]||0)-Number(b.match(/\d+/)?.[0]||0)).map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('')})();$('trKtx').value=K(w);$('trDay').value='Dãy 1';$('trRoom').value='';$('trNote').value='';renderTransferRooms();const dlg=$('transferDlg');if(!dlg.open)dlg.showModal();
+ Promise.resolve(window.KTX_ROOM_USAGE?.load?.()).then(()=>{if(dlg.open&&TRANSFER_W===w)renderTransferRooms()}).catch(e=>console.warn('[transfer] room inventory',e));}
 function transferInfo(){if(!TRANSFER_W)return;const k=$('trKtx').value,d=$('trDay').value,r=$('trRoom').value,info=$('trInfo');if(!r){info.className='transfer-target-info';info.innerHTML='Chọn phòng để xem quân số và cảnh báo định mức.';$('transferGo').disabled=true;return}const people=tr218People(k,d,r,TRANSFER_W.id),n=people.length,free=Math.max(0,CAP-n),mode=roomMode(k,d,r,people),mismatch=(mode==='male'&&isNu(TRANSFER_W.gt))||(mode==='female'&&isNam(TRANSFER_W.gt));const unavailable=roomLocked(k,d,r); $('transferGo').disabled=unavailable;info.className='transfer-target-info '+(unavailable||n>=CAP||mismatch?'warn':'ok');info.innerHTML=`Phòng đích <b>${esc(k)} · ${esc(d)} · P.${esc(r)}</b> hiện có <b>${n}/${CAP}</b> người · còn <b>${free}</b> chỗ · ${esc(roomTypeText(mode))}.${n>=CAP?' <b>⚠ Đạt/vượt định mức 20 người; vẫn được điều chuyển.</b>':''}${mismatch?' <b>⚠ Công năng phòng chưa phù hợp giới tính công nhân.</b>':''}`}
-['trKtx','trDay'].forEach(id=>{const e=$(id);if(e)e.onchange=()=>{$('trRoom').value='';renderTransferRooms()}});$('transferX').onclick=$('transferCancel').onclick=()=>$('transferDlg').close();$('transferGo').onclick=async()=>{const w=TRANSFER_W;if(!w)return;const k=$('trKtx').value,d=$('trDay').value,r=$('trRoom').value,note=$('trNote').value.trim();if(!r)return alert('Hãy chọn phòng đích.');if(!['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15'].includes(tr218Room(r))){renderTransferRooms();return alert('Phòng đích không hợp lệ.');}if(tr218Norm(K(w))===tr218Norm(k)&&tr218Norm(D(w))===tr218Norm(d)&&tr218Room(R(w))===tr218Room(r))return alert('Công nhân đang ở đúng phòng này.');if(roomLocked(k,d,r)){renderTransferRooms();return alert('Phòng đích vừa được khóa. Hãy chọn phòng khác.')}const n=tr218People(k,d,r,w.id).length;if(n>=CAP&&!await ask(`Phòng ${r} hiện có ${n}/${CAP} người. Điều chuyển sẽ vượt định mức 20 người/phòng. Anh/chị vẫn muốn tiếp tục?`,{title:'Cảnh báo phòng vượt định mức',ok:'Vẫn điều chuyển'}))return;const people=tr218People(k,d,r,w.id),mode=roomMode(k,d,r,people),mismatch=(mode==='male'&&isNu(w.gt))||(mode==='female'&&isNam(w.gt));if(mismatch&&!await ask(`Phòng ${r} đang được phân loại ${roomTypeText(mode)}, trong khi công nhân là ${w.gt||'chưa xác định giới tính'}. Bạn vẫn muốn chuyển?`,{title:'Cảnh báo công năng phòng',ok:'Vẫn chuyển'}))return;const oldK=K(w),oldD=D(w),oldR=R(w)||'',old=`${oldK} · ${oldD} · P.${oldR}`;const newLoc=`${k} · ${d} · P.${r}`;const tp=oldK!==k?'TRANSFER_KTX':'MOVE';const btn=$('transferGo');if(btn)btn.disabled=true;try{await ktxSaveWorkerAtomic122(w,{ktx:k,day:d,room:r},tp,`${tp==='TRANSFER_KTX'?'Chuyển KTX':'Chuyển phòng'}: ${old} → ${newLoc}${note?' · '+note:''}`,{note});$('transferDlg').close();all();alert(`Đã lưu trên Supabase và xác minh ${w.name} đến ${newLoc}.`)}catch(e){alert('CHUYỂN PHÒNG CHƯA THÀNH CÔNG: '+(e.message||e)+'\nDữ liệu trên bảng chưa được thay đổi.')}finally{if(btn)btn.disabled=false}};
+['trKtx','trDay'].forEach(id=>{const e=$(id);if(e)e.onchange=()=>{$('trRoom').value='';renderTransferRooms()}});$('transferX').onclick=$('transferCancel').onclick=()=>$('transferDlg').close();$('transferGo').onclick=async()=>{const w=TRANSFER_W;if(!w)return;if(!can('transfer',w))return alert('Không có quyền điều chuyển công nhân từ dãy nguồn này.');const k=$('trKtx').value,d=$('trDay').value,r=$('trRoom').value,note=$('trNote').value.trim();if(!r)return alert('Hãy chọn phòng đích.');if(!['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15'].includes(tr218Room(r))){renderTransferRooms();return alert('Phòng đích không hợp lệ.');}if(tr218Norm(K(w))===tr218Norm(k)&&tr218Norm(D(w))===tr218Norm(d)&&tr218Room(R(w))===tr218Room(r))return alert('Công nhân đang ở đúng phòng này.');if(roomLocked(k,d,r)){renderTransferRooms();return alert('Phòng đích vừa được khóa. Hãy chọn phòng khác.')}const n=tr218People(k,d,r,w.id).length;if(n>=CAP&&!await ask(`Phòng ${r} hiện có ${n}/${CAP} người. Điều chuyển sẽ vượt định mức 20 người/phòng. Anh/chị vẫn muốn tiếp tục?`,{title:'Cảnh báo phòng vượt định mức',ok:'Vẫn điều chuyển'}))return;const people=tr218People(k,d,r,w.id),mode=roomMode(k,d,r,people),mismatch=(mode==='male'&&isNu(w.gt))||(mode==='female'&&isNam(w.gt));if(mismatch&&!await ask(`Phòng ${r} đang được phân loại ${roomTypeText(mode)}, trong khi công nhân là ${w.gt||'chưa xác định giới tính'}. Bạn vẫn muốn chuyển?`,{title:'Cảnh báo công năng phòng',ok:'Vẫn chuyển'}))return;const oldK=K(w),oldD=D(w),oldR=R(w)||'',old=`${oldK} · ${oldD} · P.${oldR}`;const newLoc=`${k} · ${d} · P.${r}`;const tp=oldK!==k?'TRANSFER_KTX':'MOVE';const btn=$('transferGo');if(btn)btn.disabled=true;try{await ktxSaveWorkerAtomic122(w,{ktx:k,day:d,room:r},tp,`${tp==='TRANSFER_KTX'?'Chuyển KTX':'Chuyển phòng'}: ${old} → ${newLoc}${note?' · '+note:''}`,{note});$('transferDlg').close();all();alert(`Đã lưu trên Supabase và xác minh ${w.name} đến ${newLoc}.`)}catch(e){alert('CHUYỂN PHÒNG CHƯA THÀNH CÔNG: '+(e.message||e)+'\nDữ liệu trên bảng chưa được thay đổi.')}finally{if(btn)btn.disabled=false}};
 
 // Ghi nhận lịch sử tạm trú/tạm vắng từ các nút hiện có.
 const _tttv73=tttv;tttv=function(){_tttv73();[['tA','RESIDENCE','Đánh dấu đã khai báo tạm trú'],['tB','RESIDENCE','Bỏ trạng thái đã khai báo tạm trú'],['tC','AWAY','Ghi nhận tạm vắng'],['tD','RETURN','Đã quay lại KTX']].forEach(([id,tp,msg])=>{const b=$(id);if(!b||b.dataset.h73)return;b.dataset.h73='1';const old=b.onclick;b.onclick=async e=>{const ids=new Set(TS.sel||[]),before=W.filter(w=>ids.has(w.id)).map(w=>({id:w.id,s:workerSnapshot(w)}));const r=old&&await old.call(b,e);before.forEach(x=>{const w=W.find(z=>z.id===x.id);if(w){addHistory(w,tp,msg);auditPush(tp,`${msg}: ${w.name}`,{workerId:w.id,before:x.s,after:workerSnapshot(w)})}});sv();updateAlertBadges();return r}})};
@@ -237,7 +281,7 @@ async function pwaInstall(){if(pwaStandalone())return pwaOpenInstall();if(!PWA_P
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();PWA_PROMPT=e;pwaUpdateUI()});
 window.addEventListener('appinstalled',()=>{PWA_PROMPT=null;pwaUpdateUI();if($('pwaInstallDlg')&&$('pwaInstallDlg').open)$('pwaInstallDlg').close()});
 if($('pwaInstallNav'))$('pwaInstallNav').onclick=pwaOpenInstall;if($('pwaInstallGo'))$('pwaInstallGo').onclick=pwaInstall;if($('pwaInstallClose'))$('pwaInstallClose').onclick=()=>$('pwaInstallDlg').close();
-if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('/sw.js?v=p1p2-20261203-swfix1',{scope:'/'});reg.update().catch(()=>{})}catch(e){console.warn('PWA service worker:',e)}pwaUpdateUI();const lp=new URLSearchParams(location.search).get('page');if(['home','work','meal','t6','qr','arc','reports'].includes(lp)){setTimeout(()=>{try{go(lp)}catch(e){}},350)}});
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('/sw.js?v=egress-p3-20261206',{scope:'/'});reg.update().catch(()=>{})}catch(e){console.warn('PWA service worker:',e)}pwaUpdateUI();const lp=new URLSearchParams(location.search).get('page');if(['home','work','meal','t6','qr','arc','reports'].includes(lp)){setTimeout(()=>{try{go(lp)}catch(e){}},350)}});
 else window.addEventListener('load',pwaUpdateUI);
 setTimeout(()=>{updateAlertBadges();if(page==='home')home();pwaUpdateUI()},80);
 
@@ -490,57 +534,142 @@ function syncSafeISO(v,fallback){
 function syncHash(v){const s=JSON.stringify(v==null?null:v);let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)}
 function syncRecordId(prefix,o,i=0){if(o&&o.id)return String(o.id);if(o&&o._sid)return String(o._sid);/* Legacy logs lack IDs: never use array position (moves after LOG.unshift). */if(prefix==='l')return 'l_'+syncHash(o);const base=[prefix,o&&o.at,o&&o.day,o&&o.a,o&&o.d,o&&o.name,o&&o.mnv,i].join('|');return prefix+'_'+syncHash(base)}
 function syncClone(o){return o==null?o:JSON.parse(JSON.stringify(o))}
-/* V37: bounded parallel pagination, Cloud remains authoritative.
-   Stable ordering avoids overlap between concurrent page requests.
-   All records are collected before this function returns; no cached/local substitutes. */
-async function syncFetchAll(table,cols='record_id,payload'){
+/* V49: sequential cursor pagination, Cloud remains authoritative.
+   Pages are validated before applying a full Cloud snapshot.
+   Any malformed/duplicate page fails closed, never returning partial data. */
+async function ktxUnifiedFetchCloudRows(table,cols='record_id,payload'){
  const sb=syncClient();if(!sb)throw new Error('Chưa cấu hình Supabase.');
- const pageSize=1000, batchSize=3, maxFrom=1000000;
+ // Stage 32: abort pagination as soon as account, RLS scope or project changes.
+ // Continuing to fetch pages under a stale session wastes Egress and can mix scopes.
+ const startedScope=ktxUnifiedReadScope();
+ const checkScope=()=>{
+   if(ktxUnifiedReadScope()!==startedScope||syncClient()!==sb)
+     throw new Error('Phiên đăng nhập/quyền hoặc dự án Supabase đã đổi trong lúc tải trang; dừng tải dữ liệu cũ.');
+ };
+ checkScope();
+ // Stage 37: keyset pagination. OFFSET can skip/duplicate records when a
+ // concurrent device inserts/deletes rows before a later page boundary.
+ // Keep the same full-read safety limit; do not turn an incomplete read into
+ // an authoritative Cloud snapshot. Realtime still triggers another pass.
+ const pageSize=1000, maxRows=1001000;
  const key=table===SYNC_TABLES.rooms?'room_key':table===SYNC_TABLES.resStatus?'worker_id':'record_id';
- async function readPage(n){
-   const from=n*pageSize;
-   if(from>maxFrom)throw new Error('Số trang quá lớn, đã dừng an toàn thay vì trả về dữ liệu thiếu');
+ async function readPage(n,lastId){
+   checkScope();
    let request=sb.from(table).select(cols);
-   // V170: subaccounts download ONLY their own audit rows. The database must
-   // also enforce the same restriction with RLS; this client filter is defense in depth.
+   // Account-specific audit view remains restricted by RLS and client filter.
    if(table===SYNC_TABLES.logs && String(SUPA_SYNC.account?.role||ME.role||'')!=='admin'){
      const currentUid=String(SUPA_SYNC.session?.user?.id||'');
      if(!currentUid)throw new Error('Không thể xác minh tài khoản khi đọc nhật ký.');
      request=request.eq('created_by',currentUid);
    }
-   const {data,error}=await request.order(key,{ascending:true}).range(from,from+pageSize-1);
+   if(lastId!==null)request=request.gt(key,lastId);
+   const {data,error}=await request.order(key,{ascending:true}).limit(pageSize);
+   checkScope();
    if(error)throw new Error('Không đọc được '+table+' (trang '+(n+1)+'): '+(error.message||error));
-   return data||[];
+   if(!Array.isArray(data))throw new Error('Cloud trả dữ liệu trang không hợp lệ tại bảng '+table);
+   if(data.length>pageSize)throw new Error('Cloud trả trang quá giới hạn tại bảng '+table);
+   return data;
  }
- const first=await readPage(0), out=first.slice();
- if(first.length<pageSize)return out;
- let page=1;
- while(page*pageSize<=maxFrom){
-   const ids=Array.from({length:batchSize},(_,i)=>page+i);
-   const groups=await Promise.all(ids.map(readPage));
-   let done=false;
-   for(const group of groups){
-     if(done)break;
-     out.push(...group);
-     if(group.length<pageSize)done=true;
+ const out=[],seenIds=new Set();let lastId=null;
+ for(let page=0;out.length<=maxRows;page++){
+   const group=await readPage(page,lastId);
+   for(const row of group){
+     const id=row?.[key];
+     if(id===undefined||id===null||id==='')throw new Error('Cloud thiếu khóa phân trang '+key+' tại bảng '+table);
+     // Reject repeated keys anywhere in the snapshot (including non-adjacent
+     // duplicates within a page). A partial snapshot must never be applied.
+     const normalized=String(id);
+     if(seenIds.has(normalized))throw new Error('Cloud trả trùng khóa phân trang '+key+' tại bảng '+table);
+     seenIds.add(normalized);
+     lastId=id;
    }
-   if(done)return out;
-   page+=batchSize;
+   out.push(...group);
+   if(out.length>maxRows)throw new Error('Vượt giới hạn đọc Cloud; không áp dụng dữ liệu thiếu');
+   if(group.length<pageSize)return out;
  }
  throw new Error('Đã đạt giới hạn đọc Cloud, không trả về dữ liệu thiếu');
 }
-async function syncCount(table){const sb=syncClient();const {count,error}=await sb.from(table).select('*',{count:'exact',head:true});if(error)throw error;return count||0}
-async function syncLoadAccount(){const sb=syncClient();if(!sb||!SUPA_SYNC.session?.user?.id)return null;const u=SUPA_SYNC.session.user;const {data,error}=await sb.from('app_accounts').select('user_id,email,display_name,role,ktx,days,enabled').eq('user_id',u.id).maybeSingle();if(error)throw error;if(!data||!data.enabled)throw new Error('Tài khoản Supabase chưa được cấp quyền sử dụng ứng dụng.');SUPA_SYNC.account=data;ME.id=data.user_id;ME.name=data.display_name||u.email||ME.name;ME.role=ROLES[data.role]?data.role:'viewer';ME.acct={ktx:data.ktx||[],days:data.days||[]};applyPerms();try{if(typeof window.updateAuthUserbar==='function')window.updateAuthUserbar()}catch(_e){}return data}
-function syncCanWrite(kind){const r=(SUPA_SYNC.account&&SUPA_SYNC.account.role)||ME.role||'viewer';if(kind==='workers'||kind==='logs'||kind==='resStatus'||kind==='resHistory')return ['admin','manager','staff'].includes(r)||kind==='logs';if(kind==='archive'||kind==='registrations'||kind==='rooms')return ['admin','manager'].includes(r);if(kind==='attendance')return ['admin','manager','guard'].includes(r);if(kind==='state')return r==='admin';return false}
-function syncCanDelete(kind){const r=(SUPA_SYNC.account&&SUPA_SYNC.account.role)||ME.role||'viewer';if(kind==='workers'||kind==='archive'||kind==='registrations'||kind==='rooms')return ['admin','manager'].includes(r);if(kind==='attendance')return r==='admin';if(kind==='resStatus'||kind==='resHistory')return ['admin','manager'].includes(r);return false}
-function ktxArchiveIsWithin60Days(a){
- const raw=String(a&&a.date||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(raw))return true;
- const day=new Date(raw+'T12:00:00Z');if(!Number.isFinite(day.getTime()))return true;
- const today=new Date(),utc=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());
- return Math.floor((utc-Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()))/86400000)<=60;
+/* Unified stage 11: single-flight READ requests, scoped by auth + role +
+   database connection + table + selected columns. No TTL cache: a new call
+   after completion always rechecks Supabase. In-flight failures are not kept.
+   Query results never become Cloud authority after an account switch. */
+const ktxUnifiedInflightReads=new Map();
+function ktxUnifiedReadScope(){
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ // Token rotation on the same authenticated client also changes the effective request session.
+ // Never coalesce an in-flight read started under a previous access token.
+ const accessToken=String(SUPA_SYNC.session?.access_token||'');
+ const cfg=typeof syncCfg==='function'?syncCfg():{};
+ const a=SUPA_SYNC.account||{};
+ const role=String(a.role||ME.role||'');
+ const assigned=JSON.stringify([a.ktx||[],a.days||[]]);
+ // Scope must change when the public client credential or account grant changes,
+ // even if Supabase URL and authenticated user ID remain unchanged.
+ return JSON.stringify([String(cfg.url||''),String(cfg.key||''),uid,accessToken,String(a.user_id||''),role,assigned,Boolean(a.enabled)]);
 }
-function syncRows(kind){const now=syncStamp(),by=syncActor();if(kind==='workers')return W.map((o,i)=>({record_id:syncRecordId('w',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='archive')return ARC.filter(ktxArchiveIsWithin60Days).map((o,i)=>({record_id:syncRecordId('a',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='logs'){const remoteByHash=SUPA_SYNC.logRemoteByHash||{};const used=new Set();return LOG.slice(0,5000).map((o,i)=>{const h=syncHash(o);const known=remoteByHash[h];let id=(known&&known.find(x=>!used.has(x)))||syncRecordId('l',o,i);used.add(id);return {record_id:id,payload:syncClone(o),event_at:syncSafeISO(o.at,Date.now()),created_by:by}})};if(kind==='attendance')return ATT.slice(0,5000).map((o,i)=>({record_id:syncRecordId('t',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='registrations')return REG.map((o,i)=>({record_id:syncRecordId('r',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='rooms')return Object.entries(ROOMMETA||{}).map(([k,v])=>({room_key:k,payload:syncClone(v),updated_at:now,updated_by:by}));if(kind==='resStatus')return W.map(w=>({worker_id:String(w.id),payload:{tt:w.tt||'',tv:syncClone(w.tv||null),ktx:K(w),day:D(w),room:R(w)||''},updated_at:now,updated_by:by}));if(kind==='resHistory'){const z=[];W.forEach(w=>(Array.isArray(w.history)?w.history:[]).forEach((h,i)=>z.push({record_id:`${w.id}_${h.at||h.day||i}_${syncHash(h)}`,worker_id:String(w.id),payload:syncClone(h),event_at:syncSafeISO(h.at||((h.day||ldy())+'T00:00:00+07:00'),Date.now()),updated_by:by})));return z}return[]}
-async function syncUpsert(kind){if(!syncCanWrite(kind))return;const sb=syncClient(),table=SYNC_TABLES[kind],rows=syncRows(kind);if(!table)return;const idCol=kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id';// V2.0.162: preflight before any Cloud writes (never check after upsert).
+async function syncFetchAll(table,cols='record_id,payload'){
+ const scope=ktxUnifiedReadScope();
+ // Never share an unauthenticated read across a login/role transition.
+ if(!SUPA_SYNC.session?.user?.id)return ktxUnifiedFetchCloudRows(table,cols);
+ const key=JSON.stringify([scope,table,cols]);
+ const client=syncClient();
+ const running=ktxUnifiedInflightReads.get(key);
+ // A new Supabase client must never reuse an in-flight read of an old client.
+ if(running&&running.client===client)return running.task;
+ const task=ktxUnifiedFetchCloudRows(table,cols).then(rows=>{
+   if(ktxUnifiedReadScope()!==scope||syncClient()!==client)
+     throw new Error('Tài khoản/quyền/kết nối thay đổi trong lúc tải Cloud; bỏ kết quả cũ.');
+   return rows;
+ });
+ const flight={client,task};
+ ktxUnifiedInflightReads.set(key,flight);
+ try{return await task}finally{
+   if(ktxUnifiedInflightReads.get(key)===flight)ktxUnifiedInflightReads.delete(key);
+ }
+}
+async function syncCount(table){const sb=syncClient();const {count,error}=await sb.from(table).select('*',{count:'exact',head:true});if(error)throw error;return count||0}
+// Stage 47: coalesce only concurrent app_accounts reads under one authenticated
+// client/token/project. The flight is removed on success or failure: no stale
+// permission cache persists across later login or role changes.
+let ktxUnifiedAccountFlight=null;
+async function syncLoadAccount(){
+ const client=syncClient(),session=SUPA_SYNC.session;
+ if(!client||!session?.user?.id)return null;
+ const cfg=syncCfg()||{};
+ const key=JSON.stringify([String(session.user.id),String(session.access_token||''),String(cfg.url||''),String(cfg.key||'')]);
+ const active=ktxUnifiedAccountFlight;
+ if(active&&active.client===client&&active.key===key)return active.task;
+ const task=ktxUnifiedLoadAccountOnce(client,session);
+ const flight={client,key,task};ktxUnifiedAccountFlight=flight;
+ try{return await task}finally{
+  if(ktxUnifiedAccountFlight===flight)ktxUnifiedAccountFlight=null;
+ }
+}
+async function ktxUnifiedLoadAccountOnce(sb,initialSession){
+ if(!sb||!initialSession?.user?.id)return null;
+ // Stage 29: an account lookup may finish after logout, login as another user,
+ // or a Supabase project switch. Never apply permissions from that old response.
+ const u=initialSession.user,uid=String(u.id),cfg=syncCfg()||{},scope=String(cfg.url||''),key=String(cfg.key||''),token=String(initialSession.access_token||'');
+ const {data,error}=await sb.from('app_accounts').select('user_id,email,display_name,role,ktx,days,enabled').eq('user_id',uid).maybeSingle();
+ if(String(SUPA_SYNC.session?.user?.id||'')!==uid||String(SUPA_SYNC.session?.access_token||'')!==token||String(syncCfg()?.url||'')!==scope||String(syncCfg()?.key||'')!==key||syncClient()!==sb)
+  throw new Error('Phiên đăng nhập hoặc kết nối Supabase đã thay đổi khi tải phân quyền. Bỏ kết quả cũ.');
+ if(error)throw error;
+ if(!data||!data.enabled||String(data.user_id||'')!==uid)
+  throw new Error('Tài khoản Supabase chưa được cấp quyền sử dụng ứng dụng.');
+ SUPA_SYNC.account=data;ME.id=data.user_id;ME.name=data.display_name||u.email||ME.name;
+ ME.role=ROLES[data.role]?data.role:'viewer';ME.acct={ktx:data.ktx||[],days:data.days||[]};
+ applyPerms();try{if(typeof window.updateAuthUserbar==='function')window.updateAuthUserbar()}catch(_e){}
+ return data;
+}
+function syncCanWrite(kind){const r=(SUPA_SYNC.account&&SUPA_SYNC.account.role)||ME.role||'viewer';if(kind==='workers'||kind==='logs'||kind==='resStatus'||kind==='resHistory')return ['admin','manager','staff'].includes(r)||kind==='logs';if(kind==='archive'||kind==='registrations'||kind==='rooms')return ['admin','manager'].includes(r);if(kind==='attendance')return ['admin','manager','guard'].includes(r);if(kind==='state')return r==='admin';return false}
+function syncCanDelete(kind){const r=(SUPA_SYNC.account&&SUPA_SYNC.account.role)||ME.role||'viewer';if(kind==='archive')return ['admin','manager','staff'].includes(r);if(kind==='workers'||kind==='registrations'||kind==='rooms')return ['admin','manager'].includes(r);if(kind==='attendance')return r==='admin';if(kind==='resStatus'||kind==='resHistory')return ['admin','manager'].includes(r);return false}
+function syncRows(kind){const now=syncStamp(),by=syncActor();if(kind==='workers')return W.map((o,i)=>({record_id:syncRecordId('w',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='archive')return ARC.map((o,i)=>({record_id:syncRecordId('a',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='logs'){const remoteByHash=SUPA_SYNC.logRemoteByHash||{};const used=new Set();return LOG.slice(0,5000).map((o,i)=>{const h=syncHash(o);const known=remoteByHash[h];let id=(known&&known.find(x=>!used.has(x)))||syncRecordId('l',o,i);used.add(id);return {record_id:id,payload:syncClone(o),event_at:syncSafeISO(o.at,Date.now()),created_by:by}})};if(kind==='attendance')return ATT.slice(0,5000).map((o,i)=>({record_id:syncRecordId('t',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='registrations')return REG.map((o,i)=>({record_id:syncRecordId('r',o,i),payload:syncClone(o),updated_at:now,updated_by:by}));if(kind==='rooms')return Object.entries(ROOMMETA||{}).map(([k,v])=>({room_key:k,payload:syncClone(v),updated_at:now,updated_by:by}));if(kind==='resStatus')return W.map(w=>({worker_id:String(w.id),payload:{tt:w.tt||'',tv:syncClone(w.tv||null),ktx:K(w),day:D(w),room:R(w)||''},updated_at:now,updated_by:by}));if(kind==='resHistory'){const z=[];W.forEach(w=>(Array.isArray(w.history)?w.history:[]).forEach((h,i)=>z.push({record_id:`${w.id}_${h.at||h.day||i}_${syncHash(h)}`,worker_id:String(w.id),payload:syncClone(h),event_at:syncSafeISO(h.at||((h.day||ldy())+'T00:00:00+07:00'),Date.now()),updated_by:by})));return z}return[]}
+async function syncUpsert(kind){
+ // V20261219: Archive changes are committed ONLY by the audited atomic exit,
+ // restore and purge RPCs. Never replay a stale local ARC snapshot as UPSERT:
+ // doing so recreates records that were just restored/purged on another tab.
+ if(kind==='archive')return;
+ if(!syncCanWrite(kind))return;const sb=syncClient(),table=SYNC_TABLES[kind],rows=syncRows(kind);if(!table)return;const idCol=kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id';// V2.0.162: preflight before any Cloud writes (never check after upsert).
  const existing=SUPA_SYNC.remoteIds[kind]||new Set();
  if(kind==='workers'&&!rows.length&&existing.size)throw new Error('Bảo vệ dữ liệu: máy đang trống công nhân, Cloud từng có '+existing.size+' hồ sơ. Không gửi dữ liệu; kiểm tra đồng bộ.');
  if(kind==='archive'&&!rows.length&&existing.size)throw new Error('Bảo vệ dữ liệu: máy đang trống hồ sơ lưu trữ, Cloud từng có '+existing.size+' hồ sơ. Không gửi dữ liệu; kiểm tra đồng bộ.');
@@ -548,9 +677,73 @@ async function syncUpsert(kind){if(!syncCanWrite(kind))return;const sb=syncClien
   const invalid=rows.filter(r=>!r.worker_id||['undefined','null','NaN'].includes(r.worker_id));
   if(invalid.length)throw new Error('Bảo vệ dữ liệu: '+invalid.length+' hồ sơ công nhân chưa có ID hợp lệ, đã chặn gửi trạng thái cư trú.');
  }
- const prev=SUPA_SYNC.hashes[kind]||{};const next={};const changed=[];for(const r of rows){const id=String(r[idCol]),h=syncHash(r.payload);next[id]=h;if(prev[id]!==h)changed.push(r)}for(let i=0;i<changed.length;i+=400){const {error}=await sb.from(table).upsert(changed.slice(i,i+400),{onConflict:idCol});if(error){const denied=error.code==='42501'||/row.level.security|permission.denied|violates row.level/i.test(String(error.message||''));throw new Error((denied?'Supabase RLS từ chối ghi bảng ':'Không ghi được bảng ')+table+': '+(error.message||String(error))+(denied?' — Cần kiểm tra chính sách RLS và vai trò tài khoản; không tự động nới quyền.':''))}}const remote=SUPA_SYNC.remoteIds[kind]||new Set();if(kind!=='workers'&&kind!=='logs'&&syncCanDelete(kind)&&remote.size){const current=new Set(Object.keys(next)),gone=[...remote].filter(id=>!current.has(id));for(let i=0;i<gone.length;i+=200){const {error}=await sb.from(table).delete().in(idCol,gone.slice(i,i+200));if(error)throw error}}if(kind==='logs'){const lookup={};rows.forEach(r=>{const h=syncHash(r.payload);(lookup[h]=lookup[h]||[]).push(String(r.record_id))});SUPA_SYNC.logRemoteByHash=lookup}SUPA_SYNC.hashes[kind]=next;SUPA_SYNC.remoteIds[kind]=new Set(Object.keys(next))}
-async function syncPushAlertReads(){if(!SUPA_SYNC.ready||!SUPA_SYNC.session?.user?.id)return;const sb=syncClient(),uid=SUPA_SYNC.session.user.id;let sigs=[];try{sigs=JSON.parse(localStorage.getItem(ALERT_READ_KEY)||'[]')}catch(e){}const rows=sigs.map(s=>({user_id:uid,alert_sig:String(s),read_at:syncStamp()}));if(rows.length){for(let i=0;i<rows.length;i+=300){const {error}=await sb.from('ktx_alert_reads').upsert(rows.slice(i,i+300),{onConflict:'user_id,alert_sig'});if(error)throw error}}}
-async function syncPushState(){if(!syncCanWrite('state'))return;const sb=syncClient(),rows=[{state_key:'backup_config',payload:syncClone(bkCfg()),updated_at:syncStamp(),updated_by:syncActor()},{state_key:'browser_auto_backups',payload:syncClone(bkAutos()),updated_at:syncStamp(),updated_by:syncActor()},{state_key:'workspace_ready',payload:{ready:true,updatedAt:syncStamp()},updated_at:syncStamp(),updated_by:syncActor()}];const {error}=await sb.from('ktx_sync_state').upsert(rows,{onConflict:'state_key'});if(error)throw error}
+ const prev=SUPA_SYNC.hashes[kind]||{};const next={};const changed=[];for(const r of rows){const id=String(r[idCol]),h=syncHash(r.payload);next[id]=h;if(prev[id]!==h)changed.push(r)}// Worker writes must not resurrect a worker archived on another device.
+ // Check only changed IDs, avoiding a full reread of the archive on every sync.
+ if(kind==='workers'&&changed.length){
+   for(let i=0;i<changed.length;i+=150){
+     const batch=changed.slice(i,i+150),ids=batch.map(r=>String(r.record_id));
+     const {data,error}=await sb.from(SYNC_TABLES.archive).select('record_id').in('record_id',ids);
+     if(error)throw new Error('Không kiểm tra được kho lưu trữ trước khi đồng bộ công nhân: '+error.message);
+     if((data||[]).length)throw new Error('Chặn ghi đè hồ sơ đã điều chuyển/nghỉ việc trên Cloud ('+data.slice(0,5).map(r=>r.record_id).join(', ')+'). Tải lại dữ liệu Supabase để đối soát.');
+   }
+ }
+ for(let i=0;i<changed.length;i+=400){const {error}=await sb.from(table).upsert(changed.slice(i,i+400),{onConflict:idCol});if(error){const denied=error.code==='42501'||/row.level.security|permission.denied|violates row.level/i.test(String(error.message||''));throw new Error((denied?'Supabase RLS từ chối ghi bảng ':'Không ghi được bảng ')+table+': '+(error.message||String(error))+(denied?' — Cần kiểm tra chính sách RLS và vai trò tài khoản; không tự động nới quyền.':''))}}// Stage 38: ATT is intentionally limited to 5,000 local rows and residence history
+ // can be locally trimmed to 300 events per worker. Missing local IDs must NOT
+ // be interpreted as permission to delete older Cloud records. Explicitly
+ // requested deletions need a separate audited deletion path/tombstone.
+ const remote=SUPA_SYNC.remoteIds[kind]||new Set();if(!['workers','archive','logs','attendance','resHistory','resStatus'].includes(kind)&&syncCanDelete(kind)&&remote.size){const current=new Set(Object.keys(next)),gone=[...remote].filter(id=>!current.has(id));for(let i=0;i<gone.length;i+=200){const {error}=await sb.from(table).delete().in(idCol,gone.slice(i,i+200));if(error)throw error}}if(kind==='logs'){const lookup={};rows.forEach(r=>{const h=syncHash(r.payload);(lookup[h]=lookup[h]||[]).push(String(r.record_id))});SUPA_SYNC.logRemoteByHash=lookup}SUPA_SYNC.hashes[kind]=next;SUPA_SYNC.remoteIds[kind]=new Set(Object.keys(next))}
+/* Unified egress stage 2: memoize only successful writes in the current authenticated session.
+   Never omit unsent changes after a failed request or after account switching. */
+const ktxUnifiedWriteMemo={uid:'',alertSigs:new Set(),stateHashes:{}};
+function ktxUnifiedMemoForUser(){
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ if(ktxUnifiedWriteMemo.uid!==uid){
+   ktxUnifiedWriteMemo.uid=uid;
+   ktxUnifiedWriteMemo.alertSigs=new Set();
+   ktxUnifiedWriteMemo.stateHashes={};
+ }
+ return ktxUnifiedWriteMemo;
+}
+let ktxAlertWriteQueue=Promise.resolve();
+function syncPushAlertReads(){
+ const task=ktxAlertWriteQueue.catch(()=>{}).then(async()=>{
+ if(!SUPA_SYNC.ready||!SUPA_SYNC.session?.user?.id)return;
+ const memo=ktxUnifiedMemoForUser(),sb=syncClient(),uid=memo.uid;
+ let sigs=[];try{sigs=JSON.parse(localStorage.getItem(ALERT_READ_KEY)||'[]')}catch(e){}
+ const fresh=[...new Set((Array.isArray(sigs)?sigs:[]).map(s=>String(s)).filter(Boolean))]
+   .filter(s=>!memo.alertSigs.has(s));
+ for(let i=0;i<fresh.length;i+=300){
+   const batch=fresh.slice(i,i+300);
+   const {error}=await sb.from('ktx_alert_reads').upsert(batch.map(s=>({user_id:uid,alert_sig:s,read_at:syncStamp()})),{onConflict:'user_id,alert_sig'});
+   if(error)throw error;
+   batch.forEach(s=>memo.alertSigs.add(s));
+ }
+  });
+ ktxAlertWriteQueue=task.catch(()=>{});
+ return task;
+}
+let ktxStateWriteQueue=Promise.resolve();
+function syncPushState(){
+ const task=ktxStateWriteQueue.catch(()=>{}).then(async()=>{
+ if(!syncCanWrite('state'))return;
+ const memo=ktxUnifiedMemoForUser(),sb=syncClient(),by=syncActor();
+ const entries=[
+   ['backup_config',syncClone(bkCfg())],
+   ['browser_auto_backups',syncClone(bkAutos())],
+   ['workspace_ready',{ready:true}]
+ ];
+ for(const [key,payload] of entries){
+   const hash=syncHash(payload);
+   if(memo.stateHashes[key]===hash)continue;
+   const {error}=await sb.from('ktx_sync_state').upsert([{state_key:key,payload,updated_at:syncStamp(),updated_by:by}],{onConflict:'state_key'});
+   if(error)throw error;
+   memo.stateHashes[key]=hash; // Only advance after confirmed success.
+ }
+  });
+ ktxStateWriteQueue=task.catch(()=>{});
+ return task;
+}
+
 async function syncPushAll(){
  if(SUPA_SYNC.cloudHydratedUser!==String(SUPA_SYNC.session?.user?.id||''))return {ok:false,skipped:true,message:'Chưa nạp Cloud; không gửi dữ liệu cũ.'};
  if(SUPA_SYNC.deletingWorkers)return {ok:false,skipped:true,message:'Đang xóa toàn bộ có kiểm soát.'};
@@ -559,7 +752,7 @@ async function syncPushAll(){
  if(SUPA_SYNC.pushing)return {ok:false,skipped:true,message:'Đang có một phiên đồng bộ khác chạy.'};
  SUPA_SYNC.pushing=true;const revisionAtStart=SUPA_SYNC.changeRevision||0;SUPA_SYNC.lastError='';
  try{
-  for(const k of ['workers','archive','logs','attendance','registrations','rooms','resStatus','resHistory'])await syncUpsert(k);
+  for(const k of ['workers','logs','attendance','registrations','rooms','resStatus','resHistory'])await syncUpsert(k);
   await syncPushAlertReads();
   await syncPushState();
   SUPA_SYNC.lastSync=Date.now();
@@ -574,37 +767,182 @@ async function syncPushAll(){
   return {ok:false,error:SUPA_SYNC.lastError};
  }finally{SUPA_SYNC.pushing=false;if(SUPA_SYNC.pending&&SUPA_SYNC.ready&&SUPA_SYNC.enabled&&!SUPA_SYNC.lastError&&(SUPA_SYNC.changeRevision||0)!==revisionAtStart){clearTimeout(SUPA_SYNC.pushTimer);SUPA_SYNC.pushTimer=setTimeout(syncPushAll,2500)}if(page==='sync')syncPage();syncFooter()}
 }
-function syncSchedulePush(){if(!SUPA_SYNC.enabled||!SUPA_SYNC.ready||SUPA_SYNC.applying||SUPA_SYNC.cloudHydratedUser!==String(SUPA_SYNC.session?.user?.id||''))return;SUPA_SYNC.pending=true;SUPA_SYNC.changeRevision=(SUPA_SYNC.changeRevision||0)+1;/* V34: pending only in runtime */clearTimeout(SUPA_SYNC.pushTimer);SUPA_SYNC.pushTimer=setTimeout(syncPushAll,900)}
+function syncSchedulePush(){if(typeof ktxP40InvalidateResidence==='function')ktxP40InvalidateResidence();if(!SUPA_SYNC.enabled||!SUPA_SYNC.ready||SUPA_SYNC.applying||SUPA_SYNC.cloudHydratedUser!==String(SUPA_SYNC.session?.user?.id||''))return;SUPA_SYNC.pending=true;SUPA_SYNC.changeRevision=(SUPA_SYNC.changeRevision||0)+1;/* V34: pending only in runtime */clearTimeout(SUPA_SYNC.pushTimer);SUPA_SYNC.pushTimer=setTimeout(syncPushAll,900)}
 window.KTX_SUPA_SYNC={get ready(){return SUPA_SYNC.ready},get applying(){return SUPA_SYNC.applying},schedulePush:syncSchedulePush,push:syncPushAll};
 /* V144: identity display is read-only. Missing actor in historical payload is NOT guessed. */
+/* Stage 30: cache optional audit actor labels per authenticated scope.
+   Never re-download up to 2,000 account names on every worker/log change.
+   Same-scope concurrent requests share one in-flight lookup. */
 const KTX_AUDIT_ACCOUNT_NAMES=new Map();
+let ktxAuditNamesScope='';
+let ktxAuditNamesFetchedAt=0;
+let ktxAuditNamesInflight=null;
+function ktxAuditEnsureScope(){
+ const scope=ktxUnifiedReadScope();
+ if(scope!==ktxAuditNamesScope){
+  KTX_AUDIT_ACCOUNT_NAMES.clear();
+  ktxAuditNamesScope=scope;
+  ktxAuditNamesFetchedAt=0;
+  ktxAuditNamesInflight=null;
+ }
+ return scope;
+}
 function ktxAuditActorDisplay(log){
  const explicit=String(log&&log.actor||'').trim();
  if(explicit&&explicit!=='—')return explicit;
  const uid=String(log&&log._ktxAuditCreatedBy||'').trim();
  if(!uid)return 'Chưa ghi nhận';
+ ktxAuditEnsureScope();
  const name=KTX_AUDIT_ACCOUNT_NAMES.get(uid);
  return name||('Tài khoản '+uid.slice(0,8)+'…');
 }
-async function ktxAuditLoadAccountNames(){
- try{
-  const sb=syncClient();if(!sb||!SUPA_SYNC.session?.user?.id)return;
-  const {data,error}=await sb.from('app_accounts').select('user_id,display_name,email').limit(2000);
-  if(error)return; // RLS may restrict the list; do not make normal Cloud loading fail.
-  for(const a of data||[]){
-   if(a&&a.user_id)KTX_AUDIT_ACCOUNT_NAMES.set(String(a.user_id),String(a.display_name||a.email||'').trim());
-  }
- }catch(_e){} // Optional display-only lookup.
+function ktxAuditLoadAccountNames(){
+ const scope=ktxAuditEnsureScope();
+ const sb=syncClient();
+ if(!sb||!SUPA_SYNC.session?.user?.id)return Promise.resolve();
+ if(ktxAuditNamesInflight?.scope===scope)return ktxAuditNamesInflight.task;
+ if(ktxAuditNamesFetchedAt&&Date.now()-ktxAuditNamesFetchedAt<30*60*1000)return Promise.resolve();
+ const task=(async()=>{
+  try{
+   const {data,error}=await sb.from('app_accounts').select('user_id,display_name,email').limit(2000);
+   if(error)return; // Optional display-only lookup; RLS may restrict it.
+   if(ktxAuditEnsureScope()!==scope||syncClient()!==sb)return;
+   const names=new Map();
+   for(const a of data||[]){
+    if(a&&a.user_id)names.set(String(a.user_id),String(a.display_name||a.email||'').trim());
+   }
+   KTX_AUDIT_ACCOUNT_NAMES.clear();
+   for(const [id,name] of names)KTX_AUDIT_ACCOUNT_NAMES.set(id,name);
+   ktxAuditNamesFetchedAt=Date.now();
+  }catch(_e){} // Never fail normal Cloud loading for optional labels.
+ })();
+ ktxAuditNamesInflight={scope,task};
+ void task.finally(()=>{
+  if(ktxAuditNamesInflight?.task===task)ktxAuditNamesInflight=null;
+ });
+ return task;
 }
-function syncApplyRows(kind,rows){const payloads=(rows||[]).map(r=>syncClone(r.payload));SUPA_SYNC.remoteIds[kind]=new Set((rows||[]).map(r=>String(r[kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id'])));SUPA_SYNC.hashes[kind]=Object.fromEntries((rows||[]).map(r=>[String(r[kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id']),syncHash(r.payload)]));if(kind==='workers')W=payloads;if(kind==='archive')ARC=payloads.filter(ktxArchiveIsWithin60Days);if(kind==='logs'){const lookup={};(rows||[]).forEach((r,i)=>{
+
+function syncApplyRows(kind,rows){const payloads=(rows||[]).map(r=>syncClone(r.payload));SUPA_SYNC.remoteIds[kind]=new Set((rows||[]).map(r=>String(r[kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id'])));SUPA_SYNC.hashes[kind]=Object.fromEntries((rows||[]).map(r=>[String(r[kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id']),syncHash(r.payload)]));if(kind==='workers')W=payloads;if(kind==='archive')ARC=payloads;if(kind==='logs'){const lookup={};(rows||[]).forEach((r,i)=>{
   const h=syncHash(r.payload);(lookup[h]=lookup[h]||[]).push(String(r.record_id));
   // Only provenance from the actual Cloud row. Never credit the current user for old logs.
   if(payloads[i] && typeof payloads[i]==='object' && r.created_by){
     Object.defineProperty(payloads[i],'_ktxAuditCreatedBy',{value:String(r.created_by),enumerable:false,configurable:true});
   }
 });SUPA_SYNC.logRemoteByHash=lookup;LOG=payloads.sort((a,b)=>(b.at||0)-(a.at||0)).slice(0,5000)};if(kind==='attendance')ATT=payloads.sort((a,b)=>(b.at||0)-(a.at||0));if(kind==='registrations')REG=payloads;if(kind==='rooms')ROOMMETA=Object.fromEntries((rows||[]).map(r=>[r.room_key,syncClone(r.payload)]))}
-async function syncPullAlertReads(){if(!SUPA_SYNC.session?.user?.id)return;const sb=syncClient(),uid=SUPA_SYNC.session.user.id,{data,error}=await sb.from('ktx_alert_reads').select('alert_sig').eq('user_id',uid).range(0,4999);if(error)throw error;const cloud=(data||[]).map(x=>x.alert_sig);let local=[];try{local=JSON.parse(localStorage.getItem(ALERT_READ_KEY)||'[]')}catch(e){}localStorage.setItem(ALERT_READ_KEY,JSON.stringify([...new Set([...local,...cloud])]))}
-async function syncPullState(){const sb=syncClient(),{data,error}=await sb.from('ktx_sync_state').select('state_key,payload').in('state_key',['backup_config','browser_auto_backups']);if(error)throw error;if(!Array.isArray(data))return;data.forEach(r=>{if(r.state_key==='backup_config'&&r.payload)localStorage.setItem(BK_CFG_KEY,JSON.stringify(r.payload));if(r.state_key==='browser_auto_backups'&&Array.isArray(r.payload)&&!bkAutos().length)localStorage.setItem(BK_AUTO_KEY,JSON.stringify(r.payload))})}
+/* Unified stage 3: coalesce read-receipt notifications. Cloud remains authoritative.
+   A queued event during a request schedules another read, and the account ID is
+   checked before writing local state to avoid cross-account leakage. */
+let ktxUnifiedAlertTimer=0;
+let ktxUnifiedAlertRunning=false;
+let ktxUnifiedAlertDirty=false;
+let ktxUnifiedAlertLastRead=0;
+// Short-lived receipt checkpoint. It only skips identical reads, never reuses
+// results across an auth/token/grant/client change or a Realtime notification.
+let ktxAlertReceiptScope='';
+let ktxAlertReceiptClient=null;
+let ktxAlertReceiptFlight=null;
+const KTX_ALERT_RECEIPT_RECHECK_MS=30000;
+let ktxAlertReceiptGeneration=0;
+async function syncPullAlertReads(force=false){
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ if(!uid)return;
+ const sb=syncClient();if(!sb)return;
+ const scope=ktxUnifiedReadScope();
+ if(ktxAlertReceiptScope!==scope||ktxAlertReceiptClient!==sb){
+   ktxAlertReceiptScope=scope;ktxAlertReceiptClient=sb;
+   ktxUnifiedAlertLastRead=0;ktxUnifiedAlertDirty=true;
+ }
+ const inflight=ktxAlertReceiptFlight;
+ if(inflight&&inflight.scope===scope&&inflight.client===sb)return inflight.task;
+ if(!force&&!ktxUnifiedAlertDirty&&Date.now()-ktxUnifiedAlertLastRead<KTX_ALERT_RECEIPT_RECHECK_MS)return;
+ const readGeneration=ktxAlertReceiptGeneration;
+ const task=(async()=>{
+   const {data,error}=await sb.from('ktx_alert_reads').select('alert_sig').eq('user_id',uid).range(0,4999);
+   if(error)throw error;
+   if(ktxUnifiedReadScope()!==scope||syncClient()!==sb)return;
+   const cloud=(data||[]).map(x=>x.alert_sig);
+   let local=[];try{local=JSON.parse(localStorage.getItem(ALERT_READ_KEY)||'[]')}catch(e){}
+   localStorage.setItem(ALERT_READ_KEY,JSON.stringify([...new Set([...(Array.isArray(local)?local:[]),...cloud])]));
+   ktxUnifiedAlertLastRead=Date.now();
+   if(readGeneration===ktxAlertReceiptGeneration)ktxUnifiedAlertDirty=false;
+ })();
+ const flight={scope,client:sb,task};ktxAlertReceiptFlight=flight;
+ try{return await task}finally{
+   if(ktxAlertReceiptFlight===flight)ktxAlertReceiptFlight=null;
+ }
+}
+function ktxUnifiedScheduleAlertPull(){
+ ktxAlertReceiptGeneration++;
+ ktxUnifiedAlertDirty=true;
+ if(ktxUnifiedAlertTimer)return;
+ const delay=Math.max(1200,3000-(Date.now()-ktxUnifiedAlertLastRead));
+ ktxUnifiedAlertTimer=setTimeout(async()=>{
+   ktxUnifiedAlertTimer=0;
+   if(ktxUnifiedAlertRunning){ktxUnifiedScheduleAlertPull();return}
+   if(!ktxUnifiedAlertDirty)return;
+   ktxUnifiedAlertDirty=false;
+   ktxUnifiedAlertRunning=true;
+   try{await syncPullAlertReads(true)}
+   catch(e){ktxUnifiedAlertDirty=true;console.warn('[Unified] Alert receipts refresh failed:',e)}
+   finally{ktxUnifiedAlertRunning=false;if(ktxUnifiedAlertDirty)ktxUnifiedScheduleAlertPull()}
+ },delay);
+}
+
+/* EGRESS P3: archived browser backups may contain large JSON payloads.
+   Pull configuration at most every 30 minutes; fetch the backup snapshot only
+   once per account/session and only when this device has no local backups.
+   Never change the write paths or Cloud business records. */
+let ktxEgressStateFetchedAt=0;
+let ktxEgressStateFetchedFor='';
+let ktxEgressBackupsFetchedFor='';
+// Coalesce overlapping configuration reads by authenticated account. Two callers
+// awaiting the same Cloud state must share ONE request without hiding failures.
+const ktxEgressStateInflight=new Map();
+function syncPullState(){
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ if(!uid)return Promise.resolve();
+ const running=ktxEgressStateInflight.get(uid);
+ if(running)return running;
+ const task=Promise.resolve().then(()=>syncPullStateOnce(uid));
+ ktxEgressStateInflight.set(uid,task);
+ // Always clear the checkpoint, including rejection, so the next attempt can retry.
+ void task.then(
+  ()=>{if(ktxEgressStateInflight.get(uid)===task)ktxEgressStateInflight.delete(uid)},
+  ()=>{if(ktxEgressStateInflight.get(uid)===task)ktxEgressStateInflight.delete(uid)}
+ );
+ return task;
+}
+async function syncPullStateOnce(uid){
+ const sb=syncClient();if(!sb)return;
+ if(String(SUPA_SYNC.session?.user?.id||'')!==uid)return;
+ // Cache checkpoints must never cross account boundaries. Old async responses
+ // from a prior signed-in user must not write into the current user's storage.
+ if(ktxEgressStateFetchedFor!==uid){
+  ktxEgressStateFetchedAt=0;
+  ktxEgressStateFetchedFor=uid;
+ }
+ const stillSameUser=()=>String(SUPA_SYNC.session?.user?.id||'')===uid;
+ const now=Date.now();
+ if(now-ktxEgressStateFetchedAt>=30*60*1000){
+  const {data,error}=await sb.from('ktx_sync_state').select('state_key,payload').eq('state_key','backup_config').maybeSingle();
+  if(error)throw error;
+  if(!stillSameUser())return; // Ignore a late response after logout/account switch.
+  if(data?.payload)localStorage.setItem(BK_CFG_KEY,JSON.stringify(data.payload));
+  ktxEgressStateFetchedAt=Date.now(); // Only mark a successful verified read.
+ }
+ if(!stillSameUser())return;
+ if(ktxEgressBackupsFetchedFor!==uid){
+  // Existing backups are intentionally preserved; do not overwrite them.
+  if(!bkAutos().length){
+   const {data,error}=await sb.from('ktx_sync_state').select('payload').eq('state_key','browser_auto_backups').maybeSingle();
+   if(error)throw error;
+   if(!stillSameUser())return;
+   if(Array.isArray(data?.payload)&&!bkAutos().length)localStorage.setItem(BK_AUTO_KEY,JSON.stringify(data.payload));
+  }
+  if(stillSameUser())ktxEgressBackupsFetchedFor=uid;
+ }
+}
 
 function syncOpenSafetyDB(){return new Promise((resolve,reject)=>{try{const req=indexedDB.open('KTX_Local_Safety',1);req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains('snapshots'))db.createObjectStore('snapshots')};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Không mở được IndexedDB'))}catch(e){reject(e)}})}
 async function syncHasSafetySnapshot(){try{const db=await syncOpenSafetyDB();return await new Promise((resolve,reject)=>{const tx=db.transaction('snapshots','readonly'),r=tx.objectStore('snapshots').getKey('before_supabase_sync');r.onsuccess=()=>resolve(r.result!==undefined);r.onerror=()=>reject(r.error)})}catch(e){return false}}
@@ -620,8 +958,15 @@ function ktx221Scope(){
  const a=SUPA_SYNC.account||{};
  const uid=String(SUPA_SYNC.session?.user?.id||'');
  if(!uid||!SUPA_SYNC.ready||!a.enabled||String(a.user_id)!==uid)return '';
+ // A user ID alone is not globally unique across Supabase projects. Keep
+ // read-only IndexedDB snapshots isolated by the *connection* as well as by
+ // user, role and granted KTX/day scope; never fall back to older cache keys.
+ const cfg=syncCfg()||{};
+ const project=String(cfg.url||'').trim().replace(/\/+$/,'').toLowerCase();
+ const publishableKey=String(cfg.key||'');
+ if(!project||!publishableKey)return '';
  const sorted=x=>(Array.isArray(x)?x:(x==null||x===''?[]:[x])).map(v=>String(v)).sort();
- return JSON.stringify([uid,String(a.role||''),sorted(a.ktx),sorted(a.days)]);
+ return JSON.stringify(['connection-v2',project,publishableKey,uid,String(a.role||''),sorted(a.ktx),sorted(a.days)]);
 }
 function ktx221OpenDB(){return new Promise((resolve,reject)=>{
  if(!window.indexedDB||!window.crypto?.subtle){reject(new Error('Thiết bị không hỗ trợ bộ nhớ đệm mã hóa'));return}
@@ -675,6 +1020,16 @@ async function ktx221LoadPreview(){
   SUPA_SYNC.applying=true;
   try{
    for(const kind of KTX221_CACHE_SECTIONS)syncApplyRows(kind,parsed.staged[kind]);
+   // An encrypted, previously verified audit snapshot may be reused for a
+   // short period.  Preserve its ORIGINAL audit verification time, not the
+   // worker snapshot timestamp (which can be refreshed independently).
+   const auditAt=Number(parsed.auditAt||0);
+   if(Array.isArray(parsed.staged.logs)&&auditAt>0&&auditAt<=Date.now()&&
+      Date.now()-auditAt<8*60*1000){
+     ktxAuditVerifiedRows=parsed.staged.logs;
+     ktxAuditFullReadAt=auditAt;
+     ktxAuditFullReadScope=ktxUnifiedReadScope();
+   }
    window.__ktx65DataRevision=(window.__ktx65DataRevision||0)+1;
    window.__ktx221CacheSavedAt=parsed.at;
    all();ktx221Banner('loading',parsed.at);
@@ -688,7 +1043,9 @@ async function ktx221SaveVerified(staged,uid){
  let db;
  try{
   db=await ktx221OpenDB();
-  const safe={v:1,scope,at:Date.now(),staged:Object.fromEntries(KTX221_CACHE_SECTIONS.map(k=>[k,staged[k]]))};
+  // Do not renew audit freshness merely because workers/rooms changed.
+  const safe={v:1,scope,at:Date.now(),auditAt:ktxAuditFullReadAt,
+    staged:Object.fromEntries(KTX221_CACHE_SECTIONS.map(k=>[k,staged[k]]))};
   const enc=await ktx221Encrypt(db,safe);
   if(ktx221Scope()!==scope||SUPA_SYNC.cloudHydratedUser!==uid)return;
   await ktx221Write(db,'snapshots',scope,enc);
@@ -706,21 +1063,62 @@ function ktx222EmptyWorkersNotice(show){
  }
  node.textContent='Cloud trả về 0 công nhân trong phạm vi tài khoản. Chưa thể xác định do dữ liệu trống hay quyền RLS; chỉ xem, không ghi đè Cloud. Hãy kiểm tra tại Đồng bộ Supabase.';
 }
-async function syncPullAll(render=true){
+// Avoid repeated multi-megabyte audit downloads during unrelated worker/room refreshes.
+// The FIRST verified hydration and explicit manual refresh always fetch all logs.
+// Realtime log changes invalidate this window; a bounded periodic refresh checks
+// for events missed while disconnected. Audit history is never truncated/deleted.
+let ktxAuditFullReadAt=0,ktxAuditFullReadScope='',ktxAuditVerifiedRows=null;
+const ktxAuditRecheckInterval=()=>SUPA_SYNC.realtimeConnected===true?60*60*1000:10*60*1000;
+async function syncPullAll(render=true,options={}){
  if(SUPA_SYNC.deletingWorkers||!SUPA_SYNC.ready)return {ok:false,reason:'Phiên Cloud chưa sẵn sàng'};
  if(SUPA_SYNC.pulling)return {ok:false,busy:true,reason:'Cloud đang được tải'};
  const uid=String(SUPA_SYNC.session?.user?.id||'');
  if(!uid)return {ok:false,reason:'Chưa có tài khoản được xác thực'};
+ // Snapshot the complete read scope, including token, client credential and KTX grants.
+ // A changed scope invalidates a multi-table snapshot even when the uid is unchanged.
+ const initialReadScope=ktxUnifiedReadScope();
+ const initialReadClient=syncClient();
+ const assertSameReadScope=()=>{
+   if(ktxUnifiedReadScope()!==initialReadScope||syncClient()!==initialReadClient)
+     throw new Error('Phiên/quyền/kết nối thay đổi trong lúc đối soát Cloud; bỏ bản đọc chưa hoàn chỉnh.');
+ };
  // Cloud is authoritative. Read-only fetching never compares or replaces remote data with old local state.
  SUPA_SYNC.pulling=true;SUPA_SYNC.applying=true;
  try{
   const kinds=['workers','archive','logs','attendance','registrations','rooms'];
   const staged={};
-  await Promise.all(kinds.map(async k=>{
-   const cols=k==='rooms'?'room_key,payload':k==='logs'?'record_id,payload,created_by':'record_id,payload';
-   staged[k]=await syncFetchAll(SYNC_TABLES[k],cols);
-  }));
-  if(String(SUPA_SYNC.session?.user?.id||'')!==uid)throw new Error('Phiên đăng nhập đã đổi; bỏ kết quả tải cũ.');
+  // First login still performs a full audit read unless a scoped, encrypted
+  // VERIFIED device snapshot was loaded within the bounded freshness window.
+  const auditNeedsFetch=Boolean(options.forceLogs)||
+    !ktxAuditFullReadAt||!Array.isArray(ktxAuditVerifiedRows)||ktxAuditFullReadScope!==initialReadScope||
+    Date.now()-ktxAuditFullReadAt>=ktxAuditRecheckInterval()||
+    (typeof ktxP41QueuedKinds!=='undefined'&&ktxP41QueuedKinds.has('logs'));
+  // No log row is deleted or hidden: reuse the in-memory Cloud snapshot when
+  // it was already verified in this session, unless audit has become dirty.
+  const requestedKinds=kinds;
+  if(!auditNeedsFetch)staged.logs=ktxAuditVerifiedRows;
+  // Stage 51: workers are the required authority to hydrate a Cloud session.
+  // Read them first: a 0-row response can be caused by RLS, so fetching five
+  // other full tables before rejecting hydration wastes PostgREST egress.
+  // Keep the existing inconclusive-0 / read-only handling directly below.
+  staged.workers=await syncFetchAll(SYNC_TABLES.workers,'record_id,payload');
+  assertSameReadScope();
+  if(staged.workers.length){
+   // Bound supplemental table reads to at most two concurrent requests.
+   // An early error or account/grant switch must not start every large table read.
+   const remaining=requestedKinds.filter(k=>k!=='workers'&&(k!=='logs'||auditNeedsFetch));
+   for(let i=0;i<remaining.length;i+=2){
+    assertSameReadScope();
+    const batch=remaining.slice(i,i+2);
+    const results=await Promise.all(batch.map(async k=>{
+     const cols=k==='rooms'?'room_key,payload':k==='logs'?'record_id,payload,created_by':'record_id,payload';
+     return [k,await syncFetchAll(SYNC_TABLES[k],cols)];
+    }));
+    assertSameReadScope();
+    for(const [kind,rows] of results)staged[kind]=rows;
+   }
+  }
+  assertSameReadScope();
   if(!staged.workers.length){
    // A 0-row RLS result is indistinguishable from an empty table in the browser.
    // This is an inconclusive, READ-ONLY result, NOT a hydrated Cloud snapshot.
@@ -738,7 +1136,14 @@ async function syncPullAll(render=true){
   }
   ktx222EmptyWorkersNotice(false);
   const initial=SUPA_SYNC.cloudHydratedUser!==uid;
-  const changed=initial||kinds.some(kind=>{
+  // P67: Reconcile Cloud against BOTH the cached hashes and actual in-memory
+  // worker list. A previously mutated/stale W may differ even if Cloud hashes
+  // have not changed. This uses the already fetched rows; NO extra Cloud read.
+  const currentWorkerHashes=new Map(W.map(w=>[String(w.id||''),syncHash(w)]));
+  const cloudWorkers=staged.workers||[];
+  const workerViewMismatch=currentWorkerHashes.size!==cloudWorkers.length||
+    cloudWorkers.some(row=>currentWorkerHashes.get(String(row.record_id))!==syncHash(row.payload));
+  const changed=initial||workerViewMismatch||requestedKinds.some(kind=>{
     const idCol=kind==='rooms'?'room_key':'record_id';
     const known=SUPA_SYNC.hashes[kind]||{};
     const rows=staged[kind]||[];
@@ -746,26 +1151,33 @@ async function syncPullAll(render=true){
     return rows.some(r=>String(known[String(r[idCol])]||'')!==syncHash(r.payload));
   });
   if(changed){
-    for(const kind of kinds)syncApplyRows(kind,staged[kind]);
+    for(const kind of requestedKinds)syncApplyRows(kind,staged[kind]);
     window.__ktx65DataRevision=(window.__ktx65DataRevision||0)+1;
   }
-  if(changed){
-    // Cache audit account names for the log page without changing any payload or audit history.
+  if(changed&&page==='log'){
+    // Display-only account labels are needed on the log page, not every other screen.
     void ktxAuditLoadAccountNames().then(()=>{
       try{if(page==='log'&&typeof logp==='function')logp()}catch(_e){}
     });
   }
   SUPA_SYNC.cloudHydratedUser=uid;
+  if(auditNeedsFetch){ktxAuditVerifiedRows=staged.logs;ktxAuditFullReadAt=Date.now();ktxAuditFullReadScope=initialReadScope;}
+  ktxP41LastFull=Date.now();
+  ktxP41ScopedUser=uid;
   ktx221Banner(null);
-  // Run in background: a slow IndexedDB write must not delay the freshly loaded screen.
-  void ktx221SaveVerified(staged,uid);
+  // Only rewrite IndexedDB after a newly verified Cloud snapshot differs.
+  // Periodic no-change reconciliation must not serialize and write all tables.
+  // `initial` already makes the first verified hydration count as changed.
+  if(changed){
+    void ktx221SaveVerified(staged,uid);
+  }
   SUPA_SYNC.pending=false;
   SUPA_SYNC.lastError='';
   SUPA_SYNC.lastSync=Date.now();
   syncSetStatus('Dữ liệu đang hiển thị trực tiếp từ Supabase','ok');
   if(render&&changed)all();
   // Supplemental metadata must not invalidate already verified operational records.
-  await Promise.allSettled([syncPullAlertReads(),syncPullState()]);
+  void Promise.allSettled([syncPullAlertReads(),syncPullState()]);
   syncFooter();
   return {ok:true,count:staged.workers.length};
  }catch(e){
@@ -780,8 +1192,424 @@ async function syncPullAll(render=true){
 }
 function syncSetStatus(msg,kind='warn'){SUPA_SYNC.statusMsg=msg;SUPA_SYNC.statusKind=kind}
 function syncFooter(){const f=$('ft'),dot=$('syncNavDot');if(!f)return;if(SUPA_SYNC.ready&&SUPA_SYNC.enabled){f.textContent='Supabase · đồng bộ nhiều máy';if(dot)dot.style.display='inline-grid'}else{f.textContent='Dữ liệu lưu trên trình duyệt này';if(dot)dot.style.display='none'}}
-function syncScheduleReload(){if(SUPA_SYNC.deletingWorkers||!SUPA_SYNC.enabled||SUPA_SYNC.pushing||SUPA_SYNC.pending)return;clearTimeout(SUPA_SYNC.reloadTimer);SUPA_SYNC.reloadTimer=setTimeout(()=>{if(SUPA_SYNC.applying||SUPA_SYNC.pulling){syncScheduleReload();return;}syncPullAll(true)},900)}
-async function syncSubscribe(){const sb=syncClient();if(!sb||!SUPA_SYNC.session?.user?.id)return;if(SUPA_SYNC.channel){try{await sb.removeChannel(SUPA_SYNC.channel)}catch(e){}}SUPA_SYNC.channel=sb.channel('ktx-main-sync-v1');['ktx_workers','ktx_archived_workers','ktx_audit_logs','ktx_attendance','ktx_registrations','ktx_room_meta','ktx_residence_status','ktx_residence_history'].forEach(t=>SUPA_SYNC.channel.on('postgres_changes',{event:'*',schema:'public',table:t},syncScheduleReload));SUPA_SYNC.channel.on('postgres_changes',{event:'*',schema:'public',table:'ktx_alert_reads',filter:`user_id=eq.${SUPA_SYNC.session.user.id}`},syncScheduleReload).subscribe(status=>{SUPA_SYNC.realtimeConnected=(status==='SUBSCRIBED');SUPA_SYNC.realtimeStatus=status;})}
+/* EGRESS-V2 (2026-12-04): coalesce Realtime bursts, but never substitute local data for Cloud.
+   One full Cloud read per quiet group of events; maximum 10s delay for active bursts.
+   Background tabs defer a full download until they become visible again.
+   No write/RPC/permission or initial hydration behavior is changed. */
+/* P41: route Realtime notifications to a table-scoped background read.
+   A complete pull is retained for first login, manual refresh, uncertain events,
+   and periodic reconciliation. Never persist partial snapshots as verified Cloud data. */
+const KTX_P41_TABLE_KINDS=Object.freeze({
+ ktx_workers:'workers',ktx_archived_workers:'archive',ktx_audit_logs:'logs',
+ ktx_attendance:'attendance',ktx_registrations:'registrations',ktx_room_meta:'rooms',
+ ktx_residence_status:'resStatus',ktx_residence_history:'resHistory'
+});
+const ktxP41QueuedKinds=new Set();
+// Incremental worker updates: keyed Realtime INSERT/UPDATE only. DELETE/unknown
+// events and uncertain snapshots always trigger the existing full reconciliation.
+// Audit INSERT/UPDATE may be fetched by record_id instead of downloading
+// thousands of historical payloads. DELETE/unknown IDs fail closed to a full read.
+const ktxAuditChangedIds=new Set();
+let ktxAuditDeltaUnsafe=false;
+async function ktxAuditFetchChangedRows(scope,client,revision){
+ if(ktxAuditDeltaUnsafe||!Array.isArray(ktxAuditVerifiedRows)||!ktxAuditChangedIds.size||ktxAuditChangedIds.size>100)
+   throw new Error('Nhật ký cần đối soát toàn bộ');
+ if(ktxAuditFullReadScope!==scope)throw new Error('Phạm vi lịch sử thay đổi');
+ const ids=[...ktxAuditChangedIds],found=[];
+ for(let i=0;i<ids.length;i+=100){
+  const batch=ids.slice(i,i+100);
+  const {data,error}=await client.from(SYNC_TABLES.logs)
+    .select('record_id,payload,created_by').in('record_id',batch);
+  if(error||!Array.isArray(data))throw new Error('Không đọc được lịch sử thay đổi');
+  if(ktxUnifiedReadScope()!==scope||syncClient()!==client||revision!==ktxP41EventRevision)
+    throw new Error('Có thay đổi mới khi đọc lịch sử');
+  found.push(...data);
+ }
+ const expected=new Set(ids),seen=new Set();
+ for(const row of found){
+  const id=String(row?.record_id||'');
+  if(!expected.has(id)||seen.has(id)||!row.payload||typeof row.payload!=='object')
+   throw new Error('Bản ghi nhật ký không hợp lệ');
+  seen.add(id);
+ }
+ if(seen.size!==expected.size)throw new Error('Bản ghi lịch sử bị xóa hoặc RLS giới hạn');
+ const merged=new Map(ktxAuditVerifiedRows.map(r=>[String(r.record_id),r]));
+ for(const row of found)merged.set(String(row.record_id),row);
+ return [...merged.values()];
+}
+const ktxP41WorkerIds=new Set();
+let ktxP41WorkerDeltaUnsafe=false;
+async function ktxP41ApplyWorkerDelta(uid, revision){
+ const ids=[...ktxP41WorkerIds];
+ if(ktxP41WorkerDeltaUnsafe||!ids.length||ids.length>150)throw new Error('Worker delta requires full verification');
+ const sb=syncClient(),scope=ktxUnifiedReadScope();
+ const isCurrent=()=>String(SUPA_SYNC.session?.user?.id||'')===uid&&
+   SUPA_SYNC.cloudHydratedUser===uid&&ktxUnifiedReadScope()===scope&&syncClient()===sb&&
+   ktxP41EventRevision===revision&&!SUPA_SYNC.pending&&!SUPA_SYNC.pushing;
+ if(!isCurrent())throw new Error('Worker delta session changed');
+ const records=[];
+ for(let i=0;i<ids.length;i+=100){
+  const batch=ids.slice(i,i+100);
+  const {data,error}=await sb.from(SYNC_TABLES.workers).select('record_id,payload').in('record_id',batch);
+  if(error||!Array.isArray(data))throw new Error('Worker delta read failed: '+(error?.message||''));
+  records.push(...data);
+  if(!isCurrent())throw new Error('Worker delta became stale');
+ }
+ const expected=new Set(ids),seen=new Set();
+ for(const r of records){
+  const id=String(r?.record_id||'');
+  if(!expected.has(id)||seen.has(id)||!r.payload||typeof r.payload!=='object'||String(r.payload.id||'')!==id)
+   throw new Error('Worker delta row invalid');
+  seen.add(id);
+ }
+ // An RLS-hidden or deleted row cannot safely be distinguished in a keyed query.
+ // Fail closed: the original full reconciliation will assess the whole scope.
+ if(seen.size!==expected.size)throw new Error('Worker delta row missing or RLS-hidden');
+ const byId=new Map(W.map((w,i)=>[String(w?.id||''),i]));
+ const updates=[];
+ for(const r of records){
+  const id=String(r.record_id),localIndex=byId.get(id),old=localIndex===undefined?null:W[localIndex];
+  // Check actual visible content, not just old hash baselines.
+  if(old&&syncHash(old)===syncHash(r.payload))continue;
+  updates.push({id,localIndex,payload:syncClone(r.payload)});
+ }
+ if(!isCurrent())throw new Error('Worker delta became stale before commit');
+ for(const u of updates){
+  if(u.localIndex===undefined)W.push(u.payload);
+  else W[u.localIndex]=u.payload;
+ }
+ SUPA_SYNC.hashes.workers=SUPA_SYNC.hashes.workers||{};
+ SUPA_SYNC.remoteIds.workers=SUPA_SYNC.remoteIds.workers||new Set();
+ for(const r of records){SUPA_SYNC.hashes.workers[String(r.record_id)]=syncHash(r.payload);SUPA_SYNC.remoteIds.workers.add(String(r.record_id));}
+ if(updates.length){window.__ktx65DataRevision=(window.__ktx65DataRevision||0)+1;if(typeof all==='function')all();}
+ return updates.length;
+}
+
+let ktxP41EventRevision=0;
+let ktxP41FullRequired=false;
+let ktxP41LastFull=0;
+let ktxP41ScopedUser='';
+// Unified fallback policy. Realtime remains primary; a disconnected channel
+// gets a more frequent verification, without a second independent polling loop.
+const KTX_P41_CONNECTED_RECONCILE_MS=60*60*1000;
+const KTX_P41_DISCONNECTED_RECONCILE_MS=15*60*1000;
+function ktxP41ReconcileInterval(){
+ return SUPA_SYNC.realtimeConnected===true?KTX_P41_CONNECTED_RECONCILE_MS:KTX_P41_DISCONNECTED_RECONCILE_MS;
+}
+async function ktxP41PullChanged(){
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ if(!uid||!SUPA_SYNC.ready)return {ok:false,reason:'Cloud chưa sẵn sàng'};
+ if(ktxP41ScopedUser!==uid){ktxP41ScopedUser=uid;ktxP41FullRequired=true;}
+ const full=ktxP41FullRequired||!SUPA_SYNC.cloudHydratedUser||
+     SUPA_SYNC.cloudHydratedUser!==uid||!ktxP41LastFull||
+     Date.now()-ktxP41LastFull>=ktxP41ReconcileInterval();
+ if(full){
+   // Record the Realtime generation *before* awaiting the entire Cloud snapshot.
+   // A notification received during this read may describe data committed after
+   // one of its tables was fetched. Never silently clear that notification.
+   const readRevision=ktxP41EventRevision;
+   const r=await syncPullAll(true);
+   if(r?.ok&&!r.empty){
+     ktxP41LastFull=Date.now();
+     // Full verified worker snapshot supersedes old keyed notifications.
+     if(readRevision===ktxP41EventRevision){ktxP41WorkerIds.clear();ktxP41WorkerDeltaUnsafe=false;}
+     if(readRevision===ktxP41EventRevision){
+       ktxP41FullRequired=false;
+       ktxP41QueuedKinds.clear();
+       ktxAuditChangedIds.clear();ktxAuditDeltaUnsafe=false;
+     }else{
+       // A new unknown-table event requires another full pass; a known-table
+       // event can be handled by the scoped queue. Preserve either signal.
+       ktxEgressV2Dirty=true;
+     }
+   }
+   return r;
+ }
+ const pending=[...ktxP41QueuedKinds];
+ const eventRevision=ktxP41EventRevision;
+ // A table-scoped snapshot is valid only for the exact auth, grant, and
+ // Supabase connection that requested it. Checking uid alone is insufficient.
+ const scopedRead=ktxUnifiedReadScope();
+ const scopedClient=syncClient();
+ const scopedSessionValid=()=>String(SUPA_SYNC.session?.user?.id||'')===uid&&
+   ktxUnifiedReadScope()===scopedRead&&syncClient()===scopedClient;
+ if(!pending.length)return {ok:true,skipped:true};
+ if(SUPA_SYNC.pulling||SUPA_SYNC.applying||SUPA_SYNC.pushing)return {ok:false,busy:true};
+ const residence=pending.some(x=>x==='resStatus'||x==='resHistory');
+ // A mixed Realtime burst must not force a full ktx_workers download when
+ // the workers already have a small, verified keyed INSERT/UPDATE queue.
+ // Process other tables first and retain workers for the next keyed pass.
+ // Keep the existing full-read fallback for DELETE/unknown/RLS uncertainty.
+ // Residence events may be handled separately too: they must not force a
+ // whole-worker read when the worker event contains verified INSERT/UPDATE IDs.
+ // Apply residence first; retain workers for the next keyed pass. The full-read
+ // fallback still applies to DELETE, unknown events and unresolved RLS scope.
+ const workerDeltaDeferred=pending.includes('workers')&&pending.some(x=>x!=='workers')&&
+   !ktxP41FullRequired&&!ktxP41WorkerDeltaUnsafe&&
+   ktxP41WorkerIds.size>0&&ktxP41WorkerIds.size<=150;
+ const kinds=pending.filter(x=>!['resStatus','resHistory'].includes(x)&&
+   !(workerDeltaDeferred&&x==='workers'));
+ SUPA_SYNC.pulling=true;SUPA_SYNC.applying=true;
+ try{
+  // Only the simplest verified case uses a delta. Any uncertainty falls back
+  // to the full, authoritative read; never merge incomplete worker snapshots.
+  if(kinds.length===1&&kinds[0]==='workers'&&!residence&&!ktxP41FullRequired&&
+      !ktxP41WorkerDeltaUnsafe&&ktxP41WorkerIds.size>0&&ktxP41WorkerIds.size<=150){
+    try{
+      const changedCount=await ktxP41ApplyWorkerDelta(uid,eventRevision);
+      if(eventRevision===ktxP41EventRevision){
+        ktxP41QueuedKinds.delete('workers');ktxP41WorkerIds.clear();ktxP41WorkerDeltaUnsafe=false;
+      }else ktxEgressV2Dirty=true;
+      SUPA_SYNC.lastSync=Date.now();SUPA_SYNC.lastError='';
+      syncSetStatus('Đã cập nhật '+changedCount+' hồ sơ công nhân thay đổi','ok');syncFooter();
+      return {ok:true,incremental:true,changed:changedCount>0};
+    }catch(deltaError){
+      // Do not apply a partially read delta. Restore the safety of a full read.
+      ktxP41FullRequired=true;
+      console.warn('[QLKTX] Chuyển sang đối soát đầy đủ:',deltaError?.message||deltaError);
+      throw deltaError;
+    }
+  }
+   // Stage ALL changed business tables before applying any partial result.
+   // Cap in-flight reads to two: an error or auth change must not start reads
+   // of unrelated remaining tables (PostgREST egress and account isolation).
+   const rows={};
+   for(let offset=0;offset<kinds.length;offset+=2){
+     if(!scopedSessionValid())throw new Error('Phiên, quyền KTX hoặc kết nối Supabase thay đổi');
+     if(eventRevision!==ktxP41EventRevision){
+       ktxEgressV2Dirty=true;
+       return {ok:true,stale:true};
+     }
+     const batch=kinds.slice(offset,offset+2);
+     const results=await Promise.all(batch.map(async kind=>{
+       const cols=kind==='rooms'?'room_key,payload':kind==='logs'?'record_id,payload,created_by':'record_id,payload';
+       if(kind==='logs'&&!ktxAuditDeltaUnsafe&&ktxAuditChangedIds.size){
+         try{return {kind,rows:await ktxAuditFetchChangedRows(scopedRead,scopedClient,eventRevision),auditDelta:true};}
+         catch(e){console.info('[Audit] Đối soát đầy đủ khi delta không chắc chắn:',e.message||e);}
+       }
+       return {kind,rows:await syncFetchAll(SYNC_TABLES[kind],cols)};
+     }));
+     if(!scopedSessionValid())throw new Error('Phiên, quyền KTX hoặc kết nối Supabase thay đổi');
+     for(const result of results)rows[result.kind]=result.rows;
+   }
+   if(!scopedSessionValid())throw new Error('Phiên, quyền KTX hoặc kết nối Supabase thay đổi');
+   // A newer Realtime event may have arrived while tables were being fetched.
+   // Keep its queue and leave the stale snapshot unapplied; the next flush
+   // re-fetches a consistent snapshot for the active session.
+   if(eventRevision!==ktxP41EventRevision){
+     ktxEgressV2Dirty=true;
+     return {ok:true,stale:true};
+   }
+   // P67: for worker partial refresh, check the live W list as well as hashes.
+   // A valid Cloud record must not remain invisible due to local state drift.
+   const changed=kinds.some(kind=>{
+     const key=kind==='rooms'?'room_key':'record_id';
+     const known=SUPA_SYNC.hashes[kind]||{},list=rows[kind]||[];
+     if(Object.keys(known).length!==list.length||list.some(r=>known[String(r[key])]!==syncHash(r.payload)))return true;
+     if(kind==='workers'){
+       const local=new Map(W.map(w=>[String(w.id||''),syncHash(w)]));
+       return local.size!==list.length||list.some(r=>local.get(String(r.record_id))!==syncHash(r.payload));
+     }
+     return false;
+   });
+   // Do not mutate the active in-memory snapshot after an asynchronous read
+   // if a different user, grant, token or backend is now active.
+   if(!scopedSessionValid())throw new Error('Không áp dụng kết quả Cloud thuộc phiên cũ');
+   if(changed){for(const kind of kinds)syncApplyRows(kind,rows[kind]);}
+   if(Object.prototype.hasOwnProperty.call(rows,'logs')){
+     ktxAuditVerifiedRows=rows.logs;ktxAuditFullReadAt=Date.now();ktxAuditFullReadScope=scopedRead;
+     if(eventRevision===ktxP41EventRevision){ktxAuditChangedIds.clear();ktxAuditDeltaUnsafe=false;}
+   }
+   // Preserve Cloud authority: full residence read only on residency changes.
+   let residenceChanged=false;
+   if(residence){ktxP40InvalidateResidence();residenceChanged=await pullResidence92(true);if(ktxP40ResidenceDirty)throw new Error('Không kiểm tra được lịch sử cư trú; sẽ thử lại.');}
+   if(changed||residenceChanged){window.__ktx65DataRevision=(window.__ktx65DataRevision||0)+1;if(typeof all==='function')all();}
+   // Keep notifications arriving during this Cloud read. They must be
+   // processed in a follow-up pass, even if no new event arrives afterwards.
+   if(eventRevision===ktxP41EventRevision){
+     for(const kind of pending){
+       if(workerDeltaDeferred&&kind==='workers')continue;
+       ktxP41QueuedKinds.delete(kind);
+     }
+     // The retained worker change must get a separate keyed read, even when
+     // no further Realtime event arrives. The outer flush schedules it.
+     if(workerDeltaDeferred)ktxEgressV2Dirty=true;
+   }else{
+     ktxEgressV2Dirty=true;
+   }
+   SUPA_SYNC.lastSync=Date.now();SUPA_SYNC.lastError='';
+   syncSetStatus('Đồng bộ thay đổi từ Supabase','ok');syncFooter();
+   return {ok:true,partial:true,changed:changed||residenceChanged};
+ }catch(e){
+   SUPA_SYNC.lastError=String(e?.message||e);
+   console.warn('[P41] Đồng bộ từng bảng thất bại; sẽ đối soát đầy đủ',e);
+   ktxP41FullRequired=true;return {ok:false,reason:SUPA_SYNC.lastError};
+ }finally{SUPA_SYNC.applying=false;SUPA_SYNC.pulling=false;}
+}
+let ktxEgressV2FirstEvent=0;
+let ktxEgressV2Dirty=false;
+let ktxEgressV2Running=false;
+// Failure backoff is shared by timed, Realtime, and foreground refreshes.
+// A burst of events must not reset the delay after a failed Cloud fetch.
+let ktxEgressV2RetryFailures=0;
+let ktxEgressV2RetryNotBefore=0;
+// Verified realtime changes get a short, single-flight read. Full snapshots stay
+// rate-limited to protect Supabase Egress. Only worker INSERT/UPDATE with a known
+// record_id can enter the fastest lane; other tables are scoped reads.
+let ktxRealtimeQuickLastAt=0;
+function ktxRealtimePriority(){
+ if(ktxP41FullRequired||ktxP41WorkerDeltaUnsafe||!SUPA_SYNC.realtimeConnected)return 'full';
+ const keys=[...ktxP41QueuedKinds];
+ if(keys.length===1&&keys[0]==='workers'&&ktxP41WorkerIds.size>0&&ktxP41WorkerIds.size<=150)
+   return 'workers';
+ if(keys.length&&keys.every(k=>k!=='logs'))return 'scoped';
+ return 'full';
+}
+
+function ktxEgressV2RetryDelay(){
+ return Math.min(300000,10000*Math.pow(2,Math.min(ktxEgressV2RetryFailures-1,5)));
+}
+function ktxEgressV2Flush(){
+  clearTimeout(SUPA_SYNC.reloadTimer);SUPA_SYNC.reloadTimer=0;
+  if(!ktxEgressV2Dirty)return;
+  if(SUPA_SYNC.deletingWorkers||!SUPA_SYNC.enabled||SUPA_SYNC.pending)return;
+  if(document.hidden)return; // retain dirty flag, refresh on foreground
+  // Prevent retry storms during Cloud outages, including new Realtime events.
+  if(Date.now()<ktxEgressV2RetryNotBefore){
+    SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,ktxEgressV2RetryNotBefore-Date.now()+50);return;
+  }
+  if(SUPA_SYNC.applying||SUPA_SYNC.pulling||SUPA_SYNC.pushing||ktxEgressV2Running){
+    SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,1200);return;
+  }
+  // Egress P3: prevent a full multi-table download for each notification burst.
+  // Explicit user refresh / post-write hydration continue to call syncPullAll directly.
+  const priority=ktxRealtimePriority();
+  const lastPull=priority==='workers'?ktxRealtimeQuickLastAt:(Number(SUPA_SYNC.lastSync)||0);
+  // Keyed worker changes: at most one fetch per 1.2s. Non-worker scoped
+  // notifications: 4s. Broad reconciliation: retain the 20s Egress guard.
+  const minInterval=priority==='workers'?1200:priority==='scoped'?4000:20000;
+  const due=Math.max(0,lastPull+minInterval-Date.now());
+  if(due>0){SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,due+50);return;}
+  if(priority==='workers')ktxRealtimeQuickLastAt=Date.now();
+  ktxEgressV2Dirty=false;ktxEgressV2FirstEvent=0;ktxEgressV2Running=true;
+  Promise.resolve(ktxP41PullChanged()).then(result=>{
+    if(result?.ok===false){
+      ktxEgressV2Dirty=true;
+      // A busy response means another operation is in flight, not an outage.
+      if(!result.busy){
+        ktxEgressV2RetryFailures++;
+        ktxEgressV2RetryNotBefore=Date.now()+ktxEgressV2RetryDelay();
+      }
+    }else{
+      ktxEgressV2RetryFailures=0;ktxEgressV2RetryNotBefore=0;
+    }
+  }).catch(()=>{
+    ktxEgressV2Dirty=true;
+    ktxEgressV2RetryFailures++;
+    ktxEgressV2RetryNotBefore=Date.now()+ktxEgressV2RetryDelay();
+  }).finally(()=>{
+    ktxEgressV2Running=false;
+    // An event can arrive during a read. Never leave that event in the queue
+    // with no scheduled follow-up, even when the first read succeeded.
+    if(ktxP41QueuedKinds.size||ktxP41FullRequired)ktxEgressV2Dirty=true;
+    if(ktxEgressV2Dirty&&SUPA_SYNC.enabled&&!SUPA_SYNC.pending&&!document.hidden){
+      clearTimeout(SUPA_SYNC.reloadTimer);
+      const fastNext=ktxRealtimePriority()==='workers'?450:ktxRealtimePriority()==='scoped'?1600:10000;
+      const delay=Math.max(fastNext,ktxEgressV2RetryNotBefore-Date.now());
+      SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,delay);
+    }
+  });
+}
+function syncScheduleReload(table,event){
+  if(SUPA_SYNC.deletingWorkers||!SUPA_SYNC.enabled)return;
+  // Even when a local push is running, remote Realtime changes must remain
+  // queued. Do not fetch/apply them until pending local writes are resolved.
+  ktxP41EventRevision++;
+  if(typeof table==='string'&&KTX_P41_TABLE_KINDS[table]){
+    ktxP41QueuedKinds.add(KTX_P41_TABLE_KINDS[table]);
+    if(table==='ktx_audit_logs'){
+      const action=String(event?.eventType||event?.type||'').toUpperCase();
+      const id=String(event?.new?.record_id||'');
+      if((action==='INSERT'||action==='UPDATE')&&id&&!ktxAuditDeltaUnsafe)ktxAuditChangedIds.add(id);
+      else ktxAuditDeltaUnsafe=true;
+      if(ktxAuditChangedIds.size>100)ktxAuditDeltaUnsafe=true;
+    }
+    if(table==='ktx_workers'){
+      const action=String(event?.eventType||event?.type||'').toUpperCase();
+      const id=String(event?.new?.record_id||'');
+      if((action==='UPDATE'||action==='INSERT')&&id&&!ktxP41WorkerDeltaUnsafe)
+        ktxP41WorkerIds.add(id);
+      else {ktxP41WorkerDeltaUnsafe=true;ktxP41FullRequired=true;}
+    }
+  }else ktxP41FullRequired=true; // unknown caller: fail safe
+  const now=Date.now();
+  if(!ktxEgressV2Dirty)ktxEgressV2FirstEvent=now;
+  ktxEgressV2Dirty=true;
+  if(document.hidden||SUPA_SYNC.pushing||SUPA_SYNC.pending){
+    clearTimeout(SUPA_SYNC.reloadTimer);SUPA_SYNC.reloadTimer=0;return;
+  }
+  clearTimeout(SUPA_SYNC.reloadTimer);
+  const priority=ktxRealtimePriority();
+  // Coalesce adjacent socket notifications without making the UI wait for a
+  // global full-sync timeout. Outage backoff and in-flight safeguards remain.
+  const batchDelay=priority==='workers'?450:priority==='scoped'?1600:3500;
+  const delay=Math.max(0,Math.min(batchDelay,ktxEgressV2FirstEvent+10000-now));
+  SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,delay);
+}
+// P41 silent-change fallback: at most one periodic full reconciliation per 15 minutes.
+setInterval(()=>{
+ if(document.hidden||!SUPA_SYNC.enabled||!SUPA_SYNC.ready||SUPA_SYNC.pending)return;
+ if(!SUPA_SYNC.cloudHydratedUser||Date.now()-ktxP41LastFull<ktxP41ReconcileInterval())return;
+ ktxP41FullRequired=true;
+ syncScheduleReload();
+},60000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    if(SUPA_SYNC.reloadTimer){clearTimeout(SUPA_SYNC.reloadTimer);SUPA_SYNC.reloadTimer=0;ktxEgressV2Dirty=true}
+  }else if(ktxEgressV2Dirty&&SUPA_SYNC.enabled&&!SUPA_SYNC.pending){
+    clearTimeout(SUPA_SYNC.reloadTimer);SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,250);
+  }
+});
+/* Unified stage 33: guard Realtime callbacks by subscription generation, auth,
+   Supabase project, and client identity. Old callbacks must not queue reloads
+   after logout, account switch, or reconnect. */
+let ktxUnifiedRealtimeGeneration=0;
+// A Supabase channel belongs to the client instance that created it.
+let ktxUnifiedRealtimeClient=null;
+async function syncSubscribe(){
+ const generation=++ktxUnifiedRealtimeGeneration;
+ const sb=syncClient();
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ const url=String(syncCfg()?.url||'');
+ if(!sb||!uid)return;
+ const previous=SUPA_SYNC.channel;
+ const previousClient=ktxUnifiedRealtimeClient;
+ SUPA_SYNC.channel=null;
+ ktxUnifiedRealtimeClient=null;
+ if(previous&&previousClient){try{await previousClient.removeChannel(previous)}catch(e){console.warn('Không gỡ được kênh Realtime cũ:',e)}}
+ // Two overlapping subscribe attempts may both wait for removeChannel.
+ if(generation!==ktxUnifiedRealtimeGeneration||String(SUPA_SYNC.session?.user?.id||'')!==uid||
+    String(syncCfg()?.url||'')!==url||syncClient()!==sb)return;
+ const channel=sb.channel('ktx-main-sync-v1');
+ SUPA_SYNC.channel=channel;
+ ktxUnifiedRealtimeClient=sb;
+ const valid=()=>generation===ktxUnifiedRealtimeGeneration&&SUPA_SYNC.channel===channel&&
+   String(SUPA_SYNC.session?.user?.id||'')===uid&&String(syncCfg()?.url||'')===url&&syncClient()===sb;
+ ['ktx_workers','ktx_archived_workers','ktx_audit_logs','ktx_attendance','ktx_registrations','ktx_room_meta','ktx_residence_status','ktx_residence_history'].forEach(t=>
+   channel.on('postgres_changes',{event:'*',schema:'public',table:t},(event)=>{
+     if(!valid())return;
+     if(t==='ktx_residence_status'||t==='ktx_residence_history')ktxP40InvalidateResidence();
+     syncScheduleReload(t,event);
+   })
+ );
+ channel.on('postgres_changes',{event:'*',schema:'public',table:'ktx_alert_reads',filter:`user_id=eq.${uid}`},()=>{
+   if(valid())ktxUnifiedScheduleAlertPull();
+ }).subscribe(status=>{
+   if(!valid())return;
+   SUPA_SYNC.realtimeConnected=(status==='SUBSCRIBED');
+   SUPA_SYNC.realtimeStatus=status;
+ });
+}
 // V2.0.163: read-only Cloud/device reconciliation. No data payloads are exported or persisted.
 const KTX163_AUDIT_KINDS=['workers','archive','logs','attendance','registrations','rooms'];
 const KTX163_AUDIT_LABELS={workers:'Công nhân',archive:'Điều chuyển / nghỉ việc',logs:'Nhật ký',attendance:'Điểm danh',registrations:'Đăng ký',rooms:'Cấu hình phòng'};
@@ -985,8 +1813,8 @@ async function ktx135StartAutomaticSync(){
  })();
  try{return await __ktxStartupSyncPromise}finally{__ktxStartupSyncPromise=null}
 }
-async function syncLogin(){syncSaveCfg();const sb=syncClient();if(!sb)return alert('Hãy nhập Project URL và Publishable key hợp lệ.');const email=$('sy_email').value.trim(),password=$('sy_pass').value;if(!email||!password)return alert('Hãy nhập email và mật khẩu Supabase Auth.');const {data,error}=await sb.auth.signInWithPassword({email,password});if(error)return alert('Đăng nhập không thành công: '+error.message);SUPA_SYNC.session=data.session;try{await syncLoadAccount();syncSetStatus('Đã đăng nhập Supabase','ok');SUPA_SYNC.ready=true;SUPA_SYNC.enabled=true;/* Reload once after a verified explicit login; old workers, roles and navigation must not survive across users. */window.location.reload();return;if(SUPA_SYNC.session){SUPA_SYNC.enabled=true;try{localStorage.setItem('ktx_sb_sync_enabled','true')}catch(e){}await ktx135StartAutomaticSync()}syncFooter();syncPage()}catch(e){SUPA_SYNC.ready=false;SUPA_SYNC.lastError=e.message||String(e);syncSetStatus(SUPA_SYNC.lastError,'bad');syncPage()}}
-async function syncLogout(){await ktx221ClearCurrentScope();const sb=syncClient();if(sb)await sb.auth.signOut();if(SUPA_SYNC.channel)try{await sb.removeChannel(SUPA_SYNC.channel)}catch(e){}SUPA_SYNC.session=null;SUPA_SYNC.account=null;SUPA_SYNC.ready=false;SUPA_SYNC.enabled=false;try{localStorage.setItem('ktx_sb_sync_enabled','false')}catch(e){}syncSetStatus('Đã đăng xuất Supabase','warn');syncFooter();syncPage();/* Reset prior user's in-memory data and navigation. */window.location.reload()}
+async function syncLogin(){syncSaveCfg();const sb=syncClient();if(!sb)return alert('Hãy nhập Project URL và Publishable key hợp lệ.');const email=$('sy_email').value.trim(),password=$('sy_pass').value;if(!email||!password)return alert('Hãy nhập email và mật khẩu Supabase Auth.');const {data,error}=await sb.auth.signInWithPassword({email,password});if(error)return alert('Đăng nhập không thành công: '+error.message);SUPA_SYNC.session=data.session;try{await syncLoadAccount();syncSetStatus('Đã đăng nhập Supabase','ok');SUPA_SYNC.ready=true;SUPA_SYNC.enabled=true;/* Reload once after a verified explicit login; old workers, roles and navigation must not survive across users. */window.location.reload();return}catch(e){SUPA_SYNC.ready=false;SUPA_SYNC.lastError=e.message||String(e);syncSetStatus(SUPA_SYNC.lastError,'bad');syncPage()}}
+async function syncLogout(){try{sessionStorage.removeItem('ktx_document_metadata_v1')}catch(e){}++ktxUnifiedRealtimeGeneration;const priorChannel=SUPA_SYNC.channel,priorClient=ktxUnifiedRealtimeClient;SUPA_SYNC.channel=null;ktxUnifiedRealtimeClient=null;await ktx221ClearCurrentScope();const sb=syncClient();if(priorChannel&&priorClient)try{await priorClient.removeChannel(priorChannel)}catch(e){console.warn('Không gỡ được kênh Realtime khi đăng xuất:',e)}if(sb)await sb.auth.signOut();SUPA_SYNC.session=null;SUPA_SYNC.account=null;SUPA_SYNC.ready=false;SUPA_SYNC.enabled=false;try{localStorage.setItem('ktx_sb_sync_enabled','false')}catch(e){}syncSetStatus('Đã đăng xuất Supabase','warn');syncFooter();syncPage();/* Reset prior user's in-memory data and navigation. */window.location.reload()}
 async function syncInit(){
  if(window.__ktxAuthBooting||window.__ktxLoginBusy){setTimeout(syncInit,1200);return}
  const sb=syncClient();
@@ -1016,7 +1844,7 @@ async function syncInit(){
   syncSetStatus('Không thể xác minh phiên Supabase: '+SUPA_SYNC.lastError,'warn');syncFooter();
  }finally{if(page==='sync')syncPage()}
 }
-function syncPage(){const el=$('sync');if(!el)return;const c=syncCfg(),a=SUPA_SYNC.account,s=SUPA_SYNC.session,k=s?(SUPA_SYNC.ready?'ok':'warn'):'warn',msg=s?(SUPA_SYNC.ready?'Đã đăng nhập Supabase':'Đã có phiên Supabase · đang xác minh quyền'):'Chưa đăng nhập Supabase',co=SUPA_SYNC.counts||{};el.innerHTML=`<div class="sync-grid"><div><div class="card"><h3>Kết nối Supabase</h3><div class="sync-status ${k}"><i class="sync-dot"></i><div><b>${esc(msg)}</b><small>${s?`Phiên: ${esc(s?.user?.email||'')} · ${a?ROLES[a.role]||a.role:'đang đọc quyền'}`:'Dùng Supabase Auth + RLS. Không dùng service_role trên trình duyệt.'}</small></div></div><div class="sync-form" style="margin-top:12px"><label class="fl wide">Project URL<input id="sy_url" value="${esc(c.url||'')}" placeholder="https://xxxxx.supabase.co"></label><label class="fl wide">Publishable key<input id="sy_key" type="password" value="${esc(c.key||'')}" placeholder="sb_publishable_... hoặc anon key"></label><label class="fl">Email Supabase Auth<input id="sy_email" type="email" value="${esc(c.email||'')}"></label><label class="fl">Mật khẩu<input id="sy_pass" type="password" placeholder="Không lưu mật khẩu"></label></div><div class="sync-actions">${s?`<button class="btn g" id="sy_enable">${SUPA_SYNC.enabled?'Đồng bộ ngay':'Bật đồng bộ dữ liệu'}</button><button class="btn s" id="sy_pull">Tải mới từ Supabase</button><button class="btn s" id="sy_count">Kiểm tra dữ liệu cloud</button><button class="btn s" id="sy_audit" ${SUPA_SYNC.ktx163Auditing?'disabled':''}>${SUPA_SYNC.ktx163Auditing?'Đang đối chiếu...':'Đối chiếu Cloud / thiết bị'}</button><button class="btn r" id="sy_logout">Đăng xuất</button>`:`<button class="btn g" id="sy_login">Đăng nhập & kết nối</button>`}</div><div class="sync-last">${SUPA_SYNC.lastSync?`Lần đồng bộ gần nhất: <b>${new Date(SUPA_SYNC.lastSync).toLocaleString('vi-VN')}</b>`:'Chưa có lần đồng bộ trong phiên này.'}</div></div><div class="card"><h3>Nguyên tắc đồng bộ</h3><div class="sync-help"><b>Supabase là nguồn dữ liệu chính sau khi bật đồng bộ.</b><br>• Công nhân, điều chuyển/nghỉ việc, nhật ký, điểm danh, đăng ký, tạm trú/tạm vắng, lịch sử cư trú và cấu hình phòng được đưa lên database.<br>• Trạng thái “đã đọc” cảnh báo được lưu theo từng tài khoản.<br>• Cấu hình và các bản backup trình duyệt hiện tại được đồng bộ nền vào <span class="sync-code">ktx_sync_state</span>; giao diện backup online/versioning sẽ làm ở Bước 3.<br>• Dữ liệu nghiệp vụ cần được đọc trực tiếp từ Supabase; không dùng bản sao trình duyệt làm nguồn dữ liệu chính.</div></div></div><div><div class="card"><h3>Dữ liệu trên Supabase</h3><div class="sync-kpis"><div class="sync-kpi"><span>Công nhân</span><b>${co.workers??'—'}</b></div><div class="sync-kpi"><span>Lưu hồ sơ</span><b>${co.archive??'—'}</b></div><div class="sync-kpi"><span>Nhật ký</span><b>${co.logs??'—'}</b></div><div class="sync-kpi"><span>Điểm danh</span><b>${co.attendance??'—'}</b></div><div class="sync-kpi"><span>Cấu hình phòng</span><b>${co.rooms??'—'}</b></div><div class="sync-kpi"><span>Lịch sử cư trú</span><b>${co.resHistory??'—'}</b></div></div><div class="sync-note">Bấm “Kiểm tra dữ liệu cloud” để cập nhật các con số. <b>Lưu ý:</b> Công nhân lấy từ <code>ktx_workers</code>; Trạng thái cư trú từ <code>ktx_residence_status</code>. Hai bảng độc lập.</div>${co.resStatus!==undefined?`<div class="sync-note" style="margin-top:8px;padding:10px;border:1px solid #d4dcff;border-radius:8px"><b>Đối chiếu dữ liệu:</b> Công nhân đọc được: <b>${esc(String(co.workers??"—"))}</b> · Trạng thái cư trú: <b>${esc(String(co.resStatus??"—"))}</b>${co.workers===0&&Number(co.resStatus)>0?`<br><strong style="color:#9a5a00">Bảng trạng thái cư trú còn dữ liệu nhưng bảng công nhân trả về 0. Không được coi dữ liệu cư trú là danh sách công nhân; kiểm tra số dòng ktx_workers và RLS trước khi nhập hoặc đồng bộ.</strong>`:""}</div>`:""}</div><div class="card"><h3>Đối chiếu Cloud / thiết bị</h3>${ktx163AuditMarkup()}</div><div class="card"><h3>Trạng thái hiện tại</h3><div class="wrap"><table class="sync-table"><tr><th>Hạng mục</th><th>Trạng thái</th></tr><tr><td>Supabase Auth</td><td>${s?'<span class="sync-pill ok">Đã đăng nhập</span>':'<span class="sync-pill off">Chưa đăng nhập</span>'}</td></tr><tr><td>Tài khoản ứng dụng</td><td>${a?`<span class="sync-pill ok">${esc(ROLES[a.role]||a.role)}</span>`:'<span class="sync-pill off">Chưa xác minh</span>'}</td></tr><tr><td>Đồng bộ tự động</td><td>${SUPA_SYNC.enabled?'<span class="sync-pill ok">Đang bật</span>':'<span class="sync-pill off">Đang tắt</span>'}</td></tr><tr><td>Thay đổi chờ gửi</td><td>${SUPA_SYNC.pending?'<span class="sync-pill">Có</span>':'Không'}</td></tr></table></div>${SUPA_SYNC.lastError?`<div class="bkstatus wn" style="margin-top:10px"><b>Lỗi gần nhất</b><div class="mut">${esc(SUPA_SYNC.lastError)}</div></div>`:''}</div><div class="card"><h3>Thiết lập database</h3><p class="mut" style="margin-top:0">Trước khi bật lần đầu, hãy chạy file SQL <b>009_supabase_main_sync.sql</b> trong Supabase SQL Editor.</p><div class="sync-help">Sau khi SQL chạy thành công, tài khoản đăng nhập phải có <b>enabled = true</b> trong <span class="sync-code">app_accounts</span>. RLS sẽ chặn các thao tác không đúng vai trò.</div></div></div></div>`;if($('sy_login'))$('sy_login').onclick=syncLogin;if($('sy_enable'))$('sy_enable').onclick=SUPA_SYNC.enabled?syncManualNow:syncEnable;if($('sy_pull'))$('sy_pull').onclick=()=>syncPullAll(true);if($('sy_count'))$('sy_count').onclick=async()=>{try{await syncCloudCounts();syncPage()}catch(e){alert('Không đọc được dữ liệu cloud: '+(e.message||e))}};if($('sy_audit'))$('sy_audit').onclick=ktx163AuditReadOnly;if($('sy_logout'))$('sy_logout').onclick=syncLogout}
+function syncPage(){const el=$('sync');if(!el)return;const c=syncCfg(),a=SUPA_SYNC.account,s=SUPA_SYNC.session,k=s?(SUPA_SYNC.ready?'ok':'warn'):'warn',msg=s?(SUPA_SYNC.ready?'Đã đăng nhập Supabase':'Đã có phiên Supabase · đang xác minh quyền'):'Chưa đăng nhập Supabase',co=SUPA_SYNC.counts||{};el.innerHTML=`<div class="sync-grid"><div><div class="card"><h3>Kết nối Supabase</h3><div class="sync-status ${k}"><i class="sync-dot"></i><div><b>${esc(msg)}</b><small>${s?`Phiên: ${esc(s?.user?.email||'')} · ${a?ROLES[a.role]||a.role:'đang đọc quyền'}`:'Dùng Supabase Auth + RLS. Không dùng service_role trên trình duyệt.'}</small></div></div><div class="sync-form" style="margin-top:12px"><label class="fl wide">Project URL<input id="sy_url" value="${esc(c.url||'')}" placeholder="https://xxxxx.supabase.co"></label><label class="fl wide">Publishable key<input id="sy_key" type="password" value="${esc(c.key||'')}" placeholder="sb_publishable_... hoặc anon key"></label><label class="fl">Email Supabase Auth<input id="sy_email" type="email" value="${esc(c.email||'')}"></label><label class="fl">Mật khẩu<input id="sy_pass" type="password" placeholder="Không lưu mật khẩu"></label></div><div class="sync-actions">${s?`<button class="btn g" id="sy_enable">${SUPA_SYNC.enabled?'Đồng bộ ngay':'Bật đồng bộ dữ liệu'}</button><button class="btn s" id="sy_pull">Tải mới từ Supabase</button><button class="btn s" id="sy_count">Kiểm tra dữ liệu cloud</button><button class="btn s" id="sy_audit" ${SUPA_SYNC.ktx163Auditing?'disabled':''}>${SUPA_SYNC.ktx163Auditing?'Đang đối chiếu...':'Đối chiếu Cloud / thiết bị'}</button><button class="btn r" id="sy_logout">Đăng xuất</button>`:`<button class="btn g" id="sy_login">Đăng nhập & kết nối</button>`}</div><div class="sync-last">${SUPA_SYNC.lastSync?`Lần đồng bộ gần nhất: <b>${new Date(SUPA_SYNC.lastSync).toLocaleString('vi-VN')}</b>`:'Chưa có lần đồng bộ trong phiên này.'}</div></div><div class="card"><h3>Nguyên tắc đồng bộ</h3><div class="sync-help"><b>Supabase là nguồn dữ liệu chính sau khi bật đồng bộ.</b><br>• Công nhân, điều chuyển/nghỉ việc, nhật ký, điểm danh, đăng ký, tạm trú/tạm vắng, lịch sử cư trú và cấu hình phòng được đưa lên database.<br>• Trạng thái “đã đọc” cảnh báo được lưu theo từng tài khoản.<br>• Cấu hình và các bản backup trình duyệt hiện tại được đồng bộ nền vào <span class="sync-code">ktx_sync_state</span>; giao diện backup online/versioning sẽ làm ở Bước 3.<br>• Dữ liệu nghiệp vụ cần được đọc trực tiếp từ Supabase; không dùng bản sao trình duyệt làm nguồn dữ liệu chính.</div></div></div><div><div class="card"><h3>Dữ liệu trên Supabase</h3><div class="sync-kpis"><div class="sync-kpi"><span>Công nhân</span><b>${co.workers??'—'}</b></div><div class="sync-kpi"><span>Lưu hồ sơ</span><b>${co.archive??'—'}</b></div><div class="sync-kpi"><span>Nhật ký</span><b>${co.logs??'—'}</b></div><div class="sync-kpi"><span>Điểm danh</span><b>${co.attendance??'—'}</b></div><div class="sync-kpi"><span>Cấu hình phòng</span><b>${co.rooms??'—'}</b></div><div class="sync-kpi"><span>Lịch sử cư trú</span><b>${co.resHistory??'—'}</b></div></div><div class="sync-note">Bấm “Kiểm tra dữ liệu cloud” để cập nhật các con số. <b>Lưu ý:</b> Công nhân lấy từ <code>ktx_workers</code>; Trạng thái cư trú từ <code>ktx_residence_status</code>. Hai bảng độc lập.</div>${co.resStatus!==undefined?`<div class="sync-note" style="margin-top:8px;padding:10px;border:1px solid #d4dcff;border-radius:8px"><b>Đối chiếu dữ liệu:</b> Công nhân đọc được: <b>${esc(String(co.workers??"—"))}</b> · Trạng thái cư trú: <b>${esc(String(co.resStatus??"—"))}</b>${co.workers===0&&Number(co.resStatus)>0?`<br><strong style="color:#9a5a00">Bảng trạng thái cư trú còn dữ liệu nhưng bảng công nhân trả về 0. Không được coi dữ liệu cư trú là danh sách công nhân; kiểm tra số dòng ktx_workers và RLS trước khi nhập hoặc đồng bộ.</strong>`:""}</div>`:""}</div><div class="card"><h3>Đối chiếu Cloud / thiết bị</h3>${ktx163AuditMarkup()}</div><div class="card"><h3>Trạng thái hiện tại</h3><div class="wrap"><table class="sync-table"><tr><th>Hạng mục</th><th>Trạng thái</th></tr><tr><td>Supabase Auth</td><td>${s?'<span class="sync-pill ok">Đã đăng nhập</span>':'<span class="sync-pill off">Chưa đăng nhập</span>'}</td></tr><tr><td>Tài khoản ứng dụng</td><td>${a?`<span class="sync-pill ok">${esc(ROLES[a.role]||a.role)}</span>`:'<span class="sync-pill off">Chưa xác minh</span>'}</td></tr><tr><td>Đồng bộ tự động</td><td>${SUPA_SYNC.enabled?'<span class="sync-pill ok">Đang bật</span>':'<span class="sync-pill off">Đang tắt</span>'}</td></tr><tr><td>Thay đổi chờ gửi</td><td>${SUPA_SYNC.pending?'<span class="sync-pill">Có</span>':'Không'}</td></tr></table></div>${SUPA_SYNC.lastError?`<div class="bkstatus wn" style="margin-top:10px"><b>Lỗi gần nhất</b><div class="mut">${esc(SUPA_SYNC.lastError)}</div></div>`:''}</div><div class="card"><h3>Thiết lập database</h3><p class="mut" style="margin-top:0">Trước khi bật lần đầu, hãy chạy file SQL <b>009_supabase_main_sync.sql</b> trong Supabase SQL Editor.</p><div class="sync-help">Sau khi SQL chạy thành công, tài khoản đăng nhập phải có <b>enabled = true</b> trong <span class="sync-code">app_accounts</span>. RLS sẽ chặn các thao tác không đúng vai trò.</div></div></div></div>`;if($('sy_login'))$('sy_login').onclick=syncLogin;if($('sy_enable'))$('sy_enable').onclick=SUPA_SYNC.enabled?syncManualNow:syncEnable;if($('sy_pull'))$('sy_pull').onclick=async()=>{ktxP40ResidenceForce=true;try{return await syncPullAll(true,{forceLogs:true})}finally{ktxP40ResidenceForce=false}};if($('sy_count'))$('sy_count').onclick=async()=>{try{await syncCloudCounts();syncPage()}catch(e){alert('Không đọc được dữ liệu cloud: '+(e.message||e))}};if($('sy_audit'))$('sy_audit').onclick=ktx163AuditReadOnly;if($('sy_logout'))$('sy_logout').onclick=syncLogout}
 // Đồng bộ trạng thái đã đọc cảnh báo.
 if(typeof markAllAlertsRead==='function'&&!window.__step86AlertRead){window.__step86AlertRead=true;const old86=markAllAlertsRead;markAllAlertsRead=function(){old86();if(SUPA_SYNC.ready&&SUPA_SYNC.enabled)syncPushAlertReads().catch(()=>{})}}
 // Đồng bộ cấu hình backup hiện tại khi backup thay đổi; Bước 3 mới bổ sung quản lý version/restore online.
@@ -1026,29 +1854,10 @@ setTimeout(syncInit,2100);
 /* v2.0.32 Step 2 (low-risk): avoid repeated full-table pulls while Realtime is healthy.
    Realtime changes still call syncScheduleReload immediately; fallback remains when disconnected.
    No worker/profile payloads are persisted in browser cache by this check. */
-(function(){
- if(window.__KTX_SYNC_FRESHNESS_85__)return;
- window.__KTX_SYNC_FRESHNESS_85__=true;
- const CONNECTED_FALLBACK_MS=20*60*1000; // v2.0.88: Realtime is primary; safety fallback at 20 minutes
- const DISCONNECTED_FALLBACK_MS=3*60*1000; // v2.0.88: faster recovery when Realtime is offline
- let lastScheduledAt=0;
- function checkFresh(){
-   if(typeof document!=='undefined' && document.hidden)return;
-   if(typeof SUPA_SYNC==='undefined'||!SUPA_SYNC.ready||!SUPA_SYNC.session||!SUPA_SYNC.enabled)return;
-   if(SUPA_SYNC.deletingWorkers||SUPA_SYNC.pushing||SUPA_SYNC.pulling||SUPA_SYNC.applying||SUPA_SYNC.pending)return;
-   if((SUPA_SYNC.conflicts||[]).length)return;
-   if(typeof syncLs==='function'&&syncLs('ktx_sb_sync_pending',false))return;
-   const interval=SUPA_SYNC.realtimeConnected===true?CONNECTED_FALLBACK_MS:DISCONNECTED_FALLBACK_MS;
-   const mostRecent=Math.max(lastScheduledAt,Number(SUPA_SYNC.lastSync)||0);
-   if(Date.now()-mostRecent<interval)return;
-   lastScheduledAt=Date.now();
-   if(typeof syncScheduleReload==='function')syncScheduleReload();
- }
- document.addEventListener('visibilitychange',checkFresh);
- window.addEventListener('focus',checkFresh);
- window.addEventListener('online',checkFresh);
- setInterval(checkFresh,30000);
-})();
+// Stage 07: the P41 reconciliation interval above is the sole fallback loop.
+// Foreground and online events also call syncScheduleReload only when there is
+// actually a deferred Realtime change (see ktxEgressV2Dirty/visibilitychange).
+// Never reintroduce an independent background full-table polling loop.
 
 ;
 /* >>> Original: assets/js/modules/admin/script-20.js >>> */
@@ -1093,10 +1902,10 @@ const HISTORY_LABEL92={...HISTORY_LABEL81,TRANSFER_KTX:'Chuyển KTX',RESIDENCE_
 function historyClass92(tp){return tp==='TRANSFER_KTX'||tp==='MOVE'?'transfer':tp==='AWAY'||tp==='AWAY_IMPORT'||tp==='RETURN'?'away':String(tp||'').startsWith('RESIDENCE')?'res':tp==='CHECKOUT'?'out':tp==='RESTORE'?'restore':''}
 function historySig92(h){return [h&&h.type||'',h&&h.at||'',h&&h.day||'',h&&h.detail||''].join('|')}
 function residenceHistory92(w){
+ // P10: hien thi chi su kien lich su duoc ghi nhan; KHONG tu tao
+ // CHECKIN/RESIDENCE/AWAY tu ngay vao KTX, trang thai tam tru, tam vang cu.
+ // Ba truong do la TRANG THAI hien tai va khong phai su kien phat sinh sau reset.
  const h=Array.isArray(w&&w.history)?w.history.map(x=>({...x})):[];
- if(w&&w.date&&!h.some(x=>x.type==='CHECKIN'))h.push({day:w.date,type:'CHECKIN',detail:`Vào ${K(w)} · ${D(w)} · P.${R(w)||'—'}`,actor:''});
- if(w&&w.tt&&!h.some(x=>String(x.type||'').startsWith('RESIDENCE')))h.push({day:w.tt,type:'RESIDENCE',detail:'Đã khai báo tạm trú',actor:''});
- if(w&&w.tv&&w.tv.from&&!h.some(x=>x.type==='AWAY'||x.type==='AWAY_IMPORT'))h.push({day:w.tv.from,type:'AWAY',detail:`Tạm vắng từ ${vn(w.tv.from)}${w.tv.to?' đến '+vn(w.tv.to):''}${w.tv.why?' · '+w.tv.why:''}`,actor:''});
  const seen=new Set();return h.filter(x=>{const s=historySig92(x);if(seen.has(s))return false;seen.add(s);return true}).sort((a,b)=>{const ta=Number(a.at)||Date.parse(a.day||'')||0,tb=Number(b.at)||Date.parse(b.day||'')||0;return tb-ta});
 }
 timelineItems=function(w){return residenceHistory92(w)};
@@ -1111,8 +1920,53 @@ function residenceSummary92(H){const c=t=>H.filter(x=>t.includes(x.type)).length
 if(typeof view==='function'&&!window.__step92ViewWrapped){window.__step92ViewWrapped=true;const oldView92=view;view=function(w){oldView92(w);const cards=$('vb')&&[...$('vb').querySelectorAll('.vcd')],card=cards&&cards.find(c=>c.querySelector('.vs')&&c.querySelector('.vs').textContent.includes('Lịch sử cư trú'));if(!card)return;const H=residenceHistory92(w),S=residenceSummary92(H),tl=card.querySelector('.timeline');if(tl){tl.classList.add('res92-timeline');tl.innerHTML=H.length?H.map(x=>`<div class="tl-item"><b><span class="history-type ${historyClass92(x.type)}">${esc(HISTORY_LABEL92[x.type]||x.type||'Sự kiện')}</span>${esc(x.detail||'')}</b><span>${esc(historyDateTime92(x))}${x.actor?' · '+esc(x.actor):''}</span></div>`).join(''):'<div class="mut">Chưa có lịch sử cư trú.</div>'}let sm=card.querySelector('.res92-summary');if(!sm){sm=document.createElement('div');sm.className='res92-summary';const vs=card.querySelector('.vs');vs.insertAdjacentElement('afterend',sm)}sm.innerHTML=`<span>Tổng <b>${S.all}</b></span><span>Chuyển phòng/KTX <b>${S.move}</b></span><span>Tạm trú <b>${S.res}</b></span><span>Tạm vắng <b>${S.away}</b></span><span>Ra/Khôi phục <b>${S.out}</b></span>`;let ac=card.querySelector('.res92-actions');if(!ac){ac=document.createElement('div');ac.className='res92-actions';card.appendChild(ac)}ac.innerHTML=`<button class="btn sm" id="vHistExport92">Xuất lịch sử</button>`;const tr=$('vTransfer92');if(tr)tr.onclick=()=>{$('vdl').close();openTransfer(w)};const ex=$('vHistExport92');if(ex)ex.onclick=()=>exportResidenceHistory92(w)}}
 // Đồng bộ riêng lịch sử cư trú của cả công nhân đang ở và hồ sơ đã chuyển ra.
 if(typeof syncRows==='function'&&!window.__step92SyncRowsWrapped){window.__step92SyncRowsWrapped=true;const oldSyncRows92=syncRows;syncRows=function(kind){if(kind!=='resHistory')return oldSyncRows92(kind);const by=syncActor(),z=[],workers=new Map();W.forEach(w=>workers.set(String(w.id),w));ARC.forEach(a=>{if(a&&a.w&&a.w.id&&!workers.has(String(a.w.id)))workers.set(String(a.w.id),a.w)});workers.forEach(w=>residenceHistory92(w).forEach((h,i)=>z.push({record_id:`${w.id}_${h.at||h.day||i}_${syncHash(h)}`,worker_id:String(w.id),payload:syncClone(h),event_at:syncSafeISO(h.at||((h.day||ldy())+'T00:00:00+07:00'),Date.now()),updated_by:by})));return z}}
-async function pullResidence92(){if(!SUPA_SYNC.ready||!SUPA_SYNC.session)return;try{const [statusRows,histRows]=await Promise.all([syncFetchAll(SYNC_TABLES.resStatus,'worker_id,payload'),syncFetchAll(SYNC_TABLES.resHistory,'record_id,worker_id,payload,event_at')]);const prevStatus=SUPA_SYNC.hashes.resStatus||{},prevHist=SUPA_SYNC.hashes.resHistory||{};const residenceChanged=Object.keys(prevStatus).length!==statusRows.length||Object.keys(prevHist).length!==histRows.length||statusRows.some(r=>prevStatus[String(r.worker_id)]!==syncHash(r.payload))||histRows.some(r=>prevHist[String(r.record_id)]!==syncHash(r.payload));SUPA_SYNC.remoteIds.resStatus=new Set(statusRows.map(r=>String(r.worker_id)));SUPA_SYNC.hashes.resStatus=Object.fromEntries(statusRows.map(r=>[String(r.worker_id),syncHash(r.payload)]));SUPA_SYNC.remoteIds.resHistory=new Set(histRows.map(r=>String(r.record_id)));SUPA_SYNC.hashes.resHistory=Object.fromEntries(histRows.map(r=>[String(r.record_id),syncHash(r.payload)]));const map=new Map();W.forEach(w=>map.set(String(w.id),w));ARC.forEach(a=>{if(a&&a.w&&a.w.id)map.set(String(a.w.id),a.w)});statusRows.forEach(r=>{const w=map.get(String(r.worker_id)),p=r.payload||{};if(w){if('tt'in p)w.tt=p.tt||'';if('tv'in p)w.tv=syncClone(p.tv||null)}});const g={};histRows.forEach(r=>(g[String(r.worker_id)]=g[String(r.worker_id)]||[]).push(syncClone(r.payload)));Object.entries(g).forEach(([id,H])=>{const w=map.get(id);if(!w)return;const merged=[...(Array.isArray(w.history)?w.history:[]),...H],seen=new Set();w.history=merged.filter(x=>{const s=historySig92(x);if(seen.has(s))return false;seen.add(s);return true}).sort((a,b)=>(Number(b.at)||Date.parse(b.day||'')||0)-(Number(a.at)||Date.parse(a.day||'')||0)).slice(0,300)});return residenceChanged}catch(e){console.warn('Không tải được lịch sử cư trú riêng:',e);return false}}
-if(typeof syncPullAll==='function'&&!window.__step92PullWrapped){window.__step92PullWrapped=true;const oldPull92=syncPullAll;syncPullAll=async function(render=true){const before=window.__ktx65DataRevision||0;const result=await oldPull92(false);if(!result?.ok)return result;const residencyChanged=await pullResidence92();if(residencyChanged)window.__ktx65DataRevision=(window.__ktx65DataRevision||0)+1;if(render&&((window.__ktx65DataRevision||0)!==before))all();return result}}
+async function pullResidence92(){if(!SUPA_SYNC.ready||!SUPA_SYNC.session)return;const requestUid=String(SUPA_SYNC.session.user?.id||'');if(!requestUid)return null;try{const [statusRows,histRows]=await Promise.all([syncFetchAll(SYNC_TABLES.resStatus,'worker_id,payload'),syncFetchAll(SYNC_TABLES.resHistory,'record_id,worker_id,payload,event_at')]);if(String(SUPA_SYNC.session?.user?.id||'')!==requestUid)return null;const prevStatus=SUPA_SYNC.hashes.resStatus||{},prevHist=SUPA_SYNC.hashes.resHistory||{};const residenceChanged=Object.keys(prevStatus).length!==statusRows.length||Object.keys(prevHist).length!==histRows.length||statusRows.some(r=>prevStatus[String(r.worker_id)]!==syncHash(r.payload))||histRows.some(r=>prevHist[String(r.record_id)]!==syncHash(r.payload));SUPA_SYNC.remoteIds.resStatus=new Set(statusRows.map(r=>String(r.worker_id)));SUPA_SYNC.hashes.resStatus=Object.fromEntries(statusRows.map(r=>[String(r.worker_id),syncHash(r.payload)]));SUPA_SYNC.remoteIds.resHistory=new Set(histRows.map(r=>String(r.record_id)));SUPA_SYNC.hashes.resHistory=Object.fromEntries(histRows.map(r=>[String(r.record_id),syncHash(r.payload)]));const map=new Map();W.forEach(w=>map.set(String(w.id),w));ARC.forEach(a=>{if(a&&a.w&&a.w.id)map.set(String(a.w.id),a.w)});statusRows.forEach(r=>{const w=map.get(String(r.worker_id)),p=r.payload||{};if(w){if('tt'in p)w.tt=p.tt||'';if('tv'in p)w.tv=syncClone(p.tv||null)}});const g={};histRows.forEach(r=>(g[String(r.worker_id)]=g[String(r.worker_id)]||[]).push(syncClone(r.payload)));Object.entries(g).forEach(([id,H])=>{const w=map.get(id);if(!w)return;const merged=[...(Array.isArray(w.history)?w.history:[]),...H],seen=new Set();w.history=merged.filter(x=>{const s=historySig92(x);if(seen.has(s))return false;seen.add(s);return true}).sort((a,b)=>(Number(b.at)||Date.parse(b.day||'')||0)-(Number(a.at)||Date.parse(a.day||'')||0)).slice(0,300)});return residenceChanged}catch(e){console.warn('Không tải được lịch sử cư trú riêng:',e);return null}}
+/* P40 - Coalesce residency full-table reads within one authenticated session.
+   The cache is only a short-lived SKIP flag after a successful Cloud read:
+   never serialize residence data, never replace the authoritative Cloud, and
+   never skip a forced user refresh or a locally/remote-modified residence. */
+let ktxP40ResidenceCheckedAt=0;
+let ktxP40ResidenceUser='';
+let ktxP40ResidenceDirty=true;
+let ktxP40ResidencePromise=null;
+let ktxP40ResidenceForce=false;
+let ktxP40ResidenceGeneration=0;
+let ktxP40ResidencePromiseUser='';
+function ktxP40InvalidateResidence(){
+ ktxP40ResidenceGeneration++;
+ ktxP40ResidenceDirty=true;ktxP40ResidenceCheckedAt=0;
+}
+const ktxP40ReadResidenceFresh=pullResidence92;
+pullResidence92=async function(force=false){
+ const uid=String(SUPA_SYNC.session?.user?.id||'');
+ if(!uid||!SUPA_SYNC.ready)return false;
+ if(ktxP40ResidenceUser!==uid){ktxP40ResidenceUser=uid;ktxP40InvalidateResidence();}
+ const mustRead=!!(force||ktxP40ResidenceForce||SUPA_SYNC.pending||ktxP40ResidenceDirty);
+ // Unchanged residence data follows the SAME fallback policy as business
+ // tables: 60 minutes when Realtime is healthy, 15 minutes otherwise.
+ // Realtime invalidation and explicit refresh still bypass this TTL.
+ const ttl=ktxP41ReconcileInterval();
+ if(!mustRead&&Date.now()-ktxP40ResidenceCheckedAt<ttl)return false;
+ // Never await a residence request started by a different signed-in user.
+ if(ktxP40ResidencePromise&&ktxP40ResidencePromiseUser===uid)return ktxP40ResidencePromise;
+ const generation=ktxP40ResidenceGeneration;
+ const task=(async()=>{
+   const result=await ktxP40ReadResidenceFresh();
+   if(String(SUPA_SYNC.session?.user?.id||'')!==uid||ktxP40ResidenceUser!==uid)return false;
+   // An event during the fetch must remain dirty, even if the earlier
+   // snapshot was valid. Realtime will trigger a follow-up fetch.
+   if(generation===ktxP40ResidenceGeneration){
+     if(result!==null){ktxP40ResidenceCheckedAt=Date.now();ktxP40ResidenceDirty=false;}
+     else ktxP40ResidenceDirty=true;
+   }
+   return result===true;
+ })();
+ ktxP40ResidencePromise=task;ktxP40ResidencePromiseUser=uid;
+ try{return await task}finally{
+   if(ktxP40ResidencePromise===task){ktxP40ResidencePromise=null;ktxP40ResidencePromiseUser='';}
+ }
+};
+if(typeof syncPullAll==='function'&&!window.__step92PullWrapped){window.__step92PullWrapped=true;const oldPull92=syncPullAll;syncPullAll=async function(render=true,options={}){const before=window.__ktx65DataRevision||0;const result=await oldPull92(false,options);if(!result?.ok)return result;const residencyChanged=await pullResidence92();if(residencyChanged)window.__ktx65DataRevision=(window.__ktx65DataRevision||0)+1;if(render&&((window.__ktx65DataRevision||0)!==before))all();return result}}
 
 ;
 /* >>> Original: assets/js/modules/overview/script-22.js >>> */
@@ -1765,35 +2619,120 @@ async function safetyPage(){
  const idCol=k=>k==='rooms'?'room_key':'record_id';
  function label(c){const p=c.localPayload||c.remotePayload||{};return c.kind==='rooms'?`Phòng ${c.id}`:(p.name||p.hoten||p.workerName||p.mnv||p.worker_code||c.id)}
  function diff(c){if(c.type==='local_deleted')return 'Máy này đã xóa nhưng máy khác vừa sửa bản ghi.';if(c.type==='remote_deleted')return 'Máy khác đã xóa trong khi máy này còn thay đổi chưa gửi.';const a=c.localPayload||{},b=c.remotePayload||{},out=[];for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])]){if(k==='history')continue;let x,y;try{x=JSON.stringify(a[k]??'');y=JSON.stringify(b[k]??'')}catch(e){continue}if(x!==y)out.push(k);if(out.length===6)break}return out.length?'Khác nhau tại: '+out.join(', ')+(out.length===6?'…':''):'Nội dung hai phía khác nhau.'}
- async function fetchIds(kind,ids){ids=[...new Set(ids.map(String).filter(Boolean))];if(!ids.length)return[];const sb=syncClient(),out=[],col=idCol(kind);for(let i=0;i<ids.length;i+=100){const {data,error}=await sb.from(SYNC_TABLES[kind]).select(`${col},payload,updated_at,updated_by`).in(col,ids.slice(i,i+100));if(error)throw error;out.push(...(data||[]))}return out}
+ // Stage 45: pin all conflict reads to the same authenticated client and scope.
+ // A late response from an old account must not start another page of PostgREST reads.
+ async function fetchIds(kind,ids,sb,verifyScope){
+  ids=[...new Set(ids.map(String).filter(Boolean))];
+  if(!ids.length)return[];
+  const out=[],col=idCol(kind);
+  for(let i=0;i<ids.length;i+=100){
+   verifyScope();
+   const {data,error}=await sb.from(SYNC_TABLES[kind]).select(`${col},payload,updated_at,updated_by`).in(col,ids.slice(i,i+100));
+   verifyScope();
+   if(error)throw error;
+   out.push(...(data||[]));
+  }
+  return out;
+ }
  function putConflict(c){const key=c.kind+'|'+c.id,i=SUPA_SYNC.conflicts.findIndex(x=>x.kind+'|'+x.id===key);if(i>=0)SUPA_SYNC.conflicts[i]=c;else SUPA_SYNC.conflicts.push(c)}
  function delConflict(kind,id){SUPA_SYNC.conflicts=SUPA_SYNC.conflicts.filter(x=>!(x.kind===kind&&String(x.id)===String(id)))}
  function persistLocal(){/* Cloud-only staging: entities stay in RAM; never materialize a parallel browser database. */}
  function applyLocal(kind,id,payload,remove){SUPA_SYNC.applying=true;try{let i=-1;if(kind==='workers'){i=W.findIndex((x,j)=>String(syncRecordId('w',x,j))===String(id)||String(x.id||'')===String(id));if(remove){if(i>=0)W.splice(i,1)}else if(i>=0)W[i]=syncClone(payload);else W.unshift(syncClone(payload))}else if(kind==='archive'){i=ARC.findIndex((x,j)=>String(syncRecordId('a',x,j))===String(id)||String(x.id||'')===String(id));if(remove){if(i>=0)ARC.splice(i,1)}else if(i>=0)ARC[i]=syncClone(payload);else ARC.unshift(syncClone(payload))}else if(kind==='attendance'){i=ATT.findIndex((x,j)=>String(syncRecordId('t',x,j))===String(id)||String(x.id||'')===String(id));if(remove){if(i>=0)ATT.splice(i,1)}else if(i>=0)ATT[i]=syncClone(payload);else ATT.unshift(syncClone(payload))}else if(kind==='registrations'){i=REG.findIndex((x,j)=>String(syncRecordId('r',x,j))===String(id)||String(x.id||'')===String(id));if(remove){if(i>=0)REG.splice(i,1)}else if(i>=0)REG[i]=syncClone(payload);else REG.unshift(syncClone(payload))}else if(kind==='rooms'){if(remove)delete ROOMMETA[id];else ROOMMETA[id]=syncClone(payload)}persistLocal()}finally{SUPA_SYNC.applying=false}}
- async function resolve(kind,id,choice){const c=SUPA_SYNC.conflicts.find(x=>x.kind===kind&&String(x.id)===String(id));if(!c)return;const sb=syncClient(),table=SYNC_TABLES[kind],col=idCol(kind);try{if(choice==='cloud'){if(c.type==='remote_deleted')applyLocal(kind,id,null,true);else applyLocal(kind,id,c.remotePayload,false);SUPA_SYNC.hashes[kind]=SUPA_SYNC.hashes[kind]||{};SUPA_SYNC.remoteIds[kind]=SUPA_SYNC.remoteIds[kind]||new Set();if(c.type==='remote_deleted'){delete SUPA_SYNC.hashes[kind][id];SUPA_SYNC.remoteIds[kind].delete(id)}else{SUPA_SYNC.hashes[kind][id]=syncHash(c.remotePayload);SUPA_SYNC.remoteIds[kind].add(id)}}else{if(c.type==='local_deleted'){if(!syncCanDelete(kind))throw new Error('Bạn không có quyền xóa bản ghi này.');const {error}=await sb.from(table).delete().eq(col,id);if(error)throw error;delete (SUPA_SYNC.hashes[kind]||{})[id];SUPA_SYNC.remoteIds[kind]&&SUPA_SYNC.remoteIds[kind].delete(id)}else{if(!syncCanWrite(kind))throw new Error('Bạn không có quyền cập nhật bản ghi này.');const row=syncRows(kind).find(r=>String(r[col])===String(id));if(!row)throw new Error('Không tìm thấy bản dữ liệu trên máy.');const {error}=await sb.from(table).upsert(row,{onConflict:col});if(error)throw error;SUPA_SYNC.hashes[kind]=SUPA_SYNC.hashes[kind]||{};SUPA_SYNC.hashes[kind][id]=syncHash(row.payload);SUPA_SYNC.remoteIds[kind]=SUPA_SYNC.remoteIds[kind]||new Set();SUPA_SYNC.remoteIds[kind].add(id)}}delConflict(kind,id);SUPA_SYNC.pending=SUPA_SYNC.conflicts.length>0;try{localStorage.setItem('ktx_sb_sync_pending',SUPA_SYNC.pending?'true':'false')}catch(e){}try{auditPush('SYNC_CONFLICT',(choice==='cloud'?'Giữ bản Cloud: ':'Giữ bản máy này: ')+label(c))}catch(e){}if(typeof resetWorkSearchCache==='function')resetWorkSearchCache();all();syncPage()}catch(e){alert('Không xử lý được xung đột: '+(e.message||e))}}
+ async function resolve(kind,id,choice){if(kind==='archive')throw new Error('Kho Điều chuyển/Nghỉ việc chỉ được thay đổi qua thao tác Cloud xác nhận. Hãy tải lại Cloud và sử dụng nút nghiệp vụ, không ghi đè từ bản sao thiết bị.');const c=SUPA_SYNC.conflicts.find(x=>x.kind===kind&&String(x.id)===String(id));if(!c)return;const sb=syncClient(),table=SYNC_TABLES[kind],col=idCol(kind);try{const verifyWrite=ktxStage42WriteScope(sb);verifyWrite();if(choice==='cloud'){verifyWrite();if(c.type==='remote_deleted')applyLocal(kind,id,null,true);else applyLocal(kind,id,c.remotePayload,false);SUPA_SYNC.hashes[kind]=SUPA_SYNC.hashes[kind]||{};SUPA_SYNC.remoteIds[kind]=SUPA_SYNC.remoteIds[kind]||new Set();if(c.type==='remote_deleted'){delete SUPA_SYNC.hashes[kind][id];SUPA_SYNC.remoteIds[kind].delete(id)}else{SUPA_SYNC.hashes[kind][id]=syncHash(c.remotePayload);SUPA_SYNC.remoteIds[kind].add(id)}}else{if(c.type==='local_deleted'){verifyWrite();if(!syncCanDelete(kind))throw new Error('Bạn không có quyền xóa bản ghi này.');const {error}=await sb.from(table).delete().eq(col,id);if(error)throw error;verifyWrite();delete (SUPA_SYNC.hashes[kind]||{})[id];SUPA_SYNC.remoteIds[kind]&&SUPA_SYNC.remoteIds[kind].delete(id)}else{verifyWrite();if(!syncCanWrite(kind))throw new Error('Bạn không có quyền cập nhật bản ghi này.');const row=syncRows(kind).find(r=>String(r[col])===String(id));if(!row)throw new Error('Không tìm thấy bản dữ liệu trên máy.');const {error}=await sb.from(table).upsert(row,{onConflict:col});if(error)throw error;verifyWrite();SUPA_SYNC.hashes[kind]=SUPA_SYNC.hashes[kind]||{};SUPA_SYNC.hashes[kind][id]=syncHash(row.payload);SUPA_SYNC.remoteIds[kind]=SUPA_SYNC.remoteIds[kind]||new Set();SUPA_SYNC.remoteIds[kind].add(id)}}verifyWrite();delConflict(kind,id);SUPA_SYNC.pending=SUPA_SYNC.conflicts.length>0;try{localStorage.setItem('ktx_sb_sync_pending',SUPA_SYNC.pending?'true':'false')}catch(e){}try{auditPush('SYNC_CONFLICT',(choice==='cloud'?'Giữ bản Cloud: ':'Giữ bản máy này: ')+label(c))}catch(e){}if(typeof resetWorkSearchCache==='function')resetWorkSearchCache();all();syncPage()}catch(e){alert('Không xử lý được xung đột: '+(e.message||e))}}
  window.syncResolveConflict106=resolve;
 
- syncUpsert=async function(kind){if(!syncCanWrite(kind))return {changed:0,conflicts:0};const sb=syncClient(),table=SYNC_TABLES[kind],rows=syncRows(kind);if(!table)return {changed:0,conflicts:0};const col=kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id',prev=SUPA_SYNC.hashes[kind]||{},next={},changed=[];for(const r of rows){const id=String(r[col]),h=syncHash(r.payload);next[id]=h;if(prev[id]!==h)changed.push(r)}const remoteSet=SUPA_SYNC.remoteIds[kind]||new Set(),current=new Set(Object.keys(next)),gone=[...remoteSet].filter(x=>!current.has(x));
-  if(!conflictKinds.includes(kind)){for(let i=0;i<changed.length;i+=400){const {error}=await sb.from(table).upsert(changed.slice(i,i+400),{onConflict:col});if(error)throw error}if(syncCanDelete(kind)){for(let i=0;i<gone.length;i+=200){const {error}=await sb.from(table).delete().in(col,gone.slice(i,i+200));if(error)throw error}}SUPA_SYNC.hashes[kind]=next;SUPA_SYNC.remoteIds[kind]=new Set(Object.keys(next));return {changed:changed.length,conflicts:0}}
+ // Stage 42: a push batch must never continue after auth/account/project changes.
+ // An in-flight HTTP request cannot be rolled back by the browser, so verify
+ // before each subsequent query/write and before committing local sync markers.
+ function ktxStage42WriteScope(sb){
+  const uid=String(SUPA_SYNC.session?.user?.id||'');
+  const a=SUPA_SYNC.account;
+  if(!uid||!a||String(a.user_id||'')!==uid||!sb)throw new Error('Chưa xác minh phiên/quyền ghi Cloud.');
+  const cfg=syncCfg();
+  // Stage 52: also bind a multi-batch write to its authenticated access token.
+  // The browser cannot cancel an in-flight upsert, but it must not start any
+  // subsequent query with a different auth session.
+  const snapshot=JSON.stringify([uid,String(SUPA_SYNC.session?.access_token||''),String(cfg.url||''),String(cfg.key||''),String(a.role||''),a.ktx||[],a.days||[],Boolean(a.enabled)]);
+  return ()=>{
+   const now=SUPA_SYNC.account,config=syncCfg();
+   const current=JSON.stringify([String(SUPA_SYNC.session?.user?.id||''),String(SUPA_SYNC.session?.access_token||''),String(config.url||''),String(config.key||''),String(now?.role||''),now?.ktx||[],now?.days||[],Boolean(now?.enabled)]);
+   if(!SUPA_SYNC.ready||!SUPA_SYNC.enabled||!now||String(now.user_id||'')!==uid||current!==snapshot||syncClient()!==sb)
+    throw new Error('Phiên đăng nhập/quyền Supabase đã đổi trong lúc gửi dữ liệu; dừng các lô ghi tiếp theo.');
+  };
+ }
+ // Stage 48: reject malformed or repeated Cloud primary keys before constructing
+ // the write batches. An upsert with repeated IDs could overwrite a different
+ // local record, or fail only after earlier batches were already committed.
+ // This validation is local-only and does not add PostgREST requests.
+ function ktxUnifiedAssertUniqueCloudKeys(kind,rows,col){
+  const seen=new Set();
+  for(let i=0;i<rows.length;i++){
+   const raw=rows[i]?.[col];
+   const id=raw===null||raw===undefined?'':String(raw).trim();
+   if(!id||id==='undefined'||id==='null'||id==='NaN')
+    throw new Error('BẢO VỆ DỮ LIỆU: '+kind+' có ID trống/không hợp lệ tại dòng '+(i+1)+'. Đã dừng ghi Cloud.');
+   if(seen.has(id))
+    throw new Error('BẢO VỆ DỮ LIỆU: '+kind+' có ID trùng '+id+' (dòng '+(i+1)+'). Đã dừng ghi Cloud để tránh ghi đè.');
+   seen.add(id);
+  }
+ }
+ syncUpsert=async function(kind){
+  // Archive records are managed EXCLUSIVELY by the explicit Cloud operations.
+  // This late override must not revive archive UPSERT/DELETE from stale PC/mobile cache.
+  if(kind==='archive')return {changed:0,conflicts:0,cloudAuthoritative:true};
+  if(!syncCanWrite(kind))return {changed:0,conflicts:0};const sb=syncClient(),verifyWrite=ktxStage42WriteScope(sb),table=SYNC_TABLES[kind],rawRows=syncRows(kind),activeIds=kind==='archive'?new Set(W.map(w=>String(w.id))):null,rows=kind==='archive'?rawRows.filter(r=>!activeIds.has(String(r.record_id))):rawRows;
+  // An active worker must never be uploaded again to archive from a stale local view.
+  // Explicit purge/restore RPCs alone handle deletions; this only blocks reinsertions.
+  if(kind==='archive'&&rows.length!==rawRows.length)console.warn('[KTX archive] Blocked stale archived copies of active workers:',rawRows.length-rows.length);if(!table)return {changed:0,conflicts:0};const col=kind==='rooms'?'room_key':kind==='resStatus'?'worker_id':'record_id',prev=SUPA_SYNC.hashes[kind]||{},next={},changed=[];ktxUnifiedAssertUniqueCloudKeys(kind,rows,col);for(const r of rows){const id=String(r[col]),h=syncHash(r.payload);next[id]=h;if(prev[id]!==h)changed.push(r)}const remoteSet=SUPA_SYNC.remoteIds[kind]||new Set(),current=new Set(Object.keys(next)),gone=[...remoteSet].filter(x=>!current.has(x));
+  // Stage 40: a scoped / not-yet-hydrated local view is NOT an instruction to
+  // delete an entire Cloud worker or archive table. Reject before any write.
+  // Legitimate final-record removals must use an explicit audited operation.
+  if((kind==='workers'||kind==='archive')&&rows.length===0&&remoteSet.size>0){
+    SUPA_SYNC.pending=true;
+    throw new Error('BẢO VỆ DỮ LIỆU: danh sách '+(kind==='workers'?'công nhân':'điều chuyển/nghỉ việc')+' trên máy đang trống nhưng Cloud có '+remoteSet.size+' hồ sơ. Đã chặn ghi/xóa ngầm; cần tải lại Cloud hoặc thao tác xóa có xác nhận.');
+  }
+  if(!conflictKinds.includes(kind)){for(let i=0;i<changed.length;i+=400){verifyWrite();const {error}=await sb.from(table).upsert(changed.slice(i,i+400),{onConflict:col});if(error)throw error}if(!['logs','attendance','resHistory','resStatus'].includes(kind)&&syncCanDelete(kind)){for(let i=0;i<gone.length;i+=200){verifyWrite();const {error}=await sb.from(table).delete().in(col,gone.slice(i,i+200));if(error)throw error}}verifyWrite();
+  // Stage 44: these collections are deliberately truncated/scoped in local memory.
+  // Never discard the identity/hash of an older Cloud record merely because it is
+  // absent from this particular local snapshot. Only an explicit delete or a
+  // complete Cloud pull may remove that identity from the verified baseline.
+  const retainedCloudBaseline=['logs','attendance','resHistory','resStatus'].includes(kind);
+  SUPA_SYNC.hashes[kind]=retainedCloudBaseline?{...prev,...next}:next;
+  SUPA_SYNC.remoteIds[kind]=retainedCloudBaseline?new Set([...remoteSet,...Object.keys(next)]):new Set(Object.keys(next));
+  return {changed:changed.length,conflicts:0}}
   // Hotfix: never treat an entire pre-existing local cache as unsynced new records.
   // No trusted base snapshot + sizable cache means we cannot safely determine ownership.
-  if(kind==='workers' && rows.length>=25 && Object.keys(prev).length<Math.min(25,Math.floor(rows.length/2))){
+  if((kind==='workers'||kind==='archive') && rows.length>=25 && Object.keys(prev).length<Math.min(25,Math.floor(rows.length/2))){
     SUPA_SYNC.pending=true;
-    throw new Error('BẢO VỆ DỮ LIỆU: Chưa có mốc đồng bộ công nhân đáng tin cậy. Đã khóa ghi lên Cloud để tránh ghi đè dữ liệu PC/Mobile. Sao lưu riêng hai thiết bị trước khi khôi phục đồng bộ.');
+    throw new Error('BẢO VỆ DỮ LIỆU: Chưa có mốc đồng bộ '+(kind==='workers'?'công nhân':'điều chuyển/nghỉ việc')+' đáng tin cậy. Đã khóa ghi lên Cloud để tránh ghi đè dữ liệu PC/Mobile. Sao lưu riêng hai thiết bị trước khi khôi phục đồng bộ.');
   }
-  const probe=[...new Set([...changed.map(r=>String(r[col])),...gone])],remote=await fetchIds(kind,probe),rm=new Map(remote.map(r=>[String(r[col]),r])),safe=[];let conflicts=0;
+  // Stage 45: a missing local worker/archive is not an authorised deletion.
+  // Never fetch those absent Cloud rows just to throw their result away.
+  // Only changed rows require remote conflict detection for protected collections.
+  const implicitDeleteForbidden=['workers','archive','logs','attendance','resHistory','resStatus'];
+  const checkMissingForDelete=!implicitDeleteForbidden.includes(kind)&&syncCanDelete(kind);
+  const probe=[...new Set([...changed.map(r=>String(r[col])),...(checkMissingForDelete?gone:[])])];
+  const remote=await fetchIds(kind,probe,sb,verifyWrite),rm=new Map(remote.map(r=>[String(r[col]),r])),safe=[];let conflicts=0;
   for(const r of changed){const id=String(r[col]),lh=syncHash(r.payload),base=prev[id],rr=rm.get(id);if(base!==undefined){if(!rr){putConflict({kind,id,type:'remote_deleted',localPayload:syncClone(r.payload),remotePayload:null,detectedAt:Date.now()});conflicts++;continue}if(syncHash(rr.payload)!==base){putConflict({kind,id,type:'update',localPayload:syncClone(r.payload),remotePayload:syncClone(rr.payload),remoteUpdatedAt:rr.updated_at,remoteUpdatedBy:rr.updated_by,detectedAt:Date.now()});conflicts++;continue}}else if(rr&&syncHash(rr.payload)!==lh){putConflict({kind,id,type:'update',localPayload:syncClone(r.payload),remotePayload:syncClone(rr.payload),remoteUpdatedAt:rr.updated_at,remoteUpdatedBy:rr.updated_by,detectedAt:Date.now()});conflicts++;continue}safe.push(r)}
-  for(let i=0;i<safe.length;i+=300){const {error}=await sb.from(table).upsert(safe.slice(i,i+300),{onConflict:col});if(error)throw error}
-  const safeGone=[];if(syncCanDelete(kind))for(const id of gone){const rr=rm.get(String(id));if(!rr)continue;const base=prev[id];if(base!==undefined&&syncHash(rr.payload)!==base){putConflict({kind,id:String(id),type:'local_deleted',localPayload:null,remotePayload:syncClone(rr.payload),remoteUpdatedAt:rr.updated_at,remoteUpdatedBy:rr.updated_by,detectedAt:Date.now()});conflicts++}else safeGone.push(String(id))}
-  for(let i=0;i<safeGone.length;i+=150){const {error}=await sb.from(table).delete().in(col,safeGone.slice(i,i+150));if(error)throw error}
-  const merged={...prev};safe.forEach(r=>merged[String(r[col])]=syncHash(r.payload));safeGone.forEach(id=>delete merged[id]);SUPA_SYNC.hashes[kind]=merged;const ids=new Set(remoteSet);safe.forEach(r=>ids.add(String(r[col])));safeGone.forEach(id=>ids.delete(id));SUPA_SYNC.remoteIds[kind]=ids;return {changed:safe.length,conflicts}
+  for(let i=0;i<safe.length;i+=300){verifyWrite();const {error}=await sb.from(table).upsert(safe.slice(i,i+300),{onConflict:col});if(error)throw error}
+  // Stage 39: the active STEP106 syncUpsert override must preserve truncated histories.
+  // Local attendance is capped at 5,000 and residence history can be trimmed.
+  // Residence status is derived from the current workers list (which may be scoped
+  // to a KTX): absence is not a verified deletion. Never cascade-delete these
+  // Cloud rows based solely on missing IDs in a local snapshot.
+  // Stage 41: worker exits and permanent archive deletions have their own
+  // confirmed and audited Cloud operations. A missing local row is never an
+  // authorization to delete a Cloud worker/archive record (scoped/partial views).
+  const safeGone=[];if(checkMissingForDelete)for(const id of gone){const rr=rm.get(String(id));if(!rr)continue;const base=prev[id];if(base!==undefined&&syncHash(rr.payload)!==base){putConflict({kind,id:String(id),type:'local_deleted',localPayload:null,remotePayload:syncClone(rr.payload),remoteUpdatedAt:rr.updated_at,remoteUpdatedBy:rr.updated_by,detectedAt:Date.now()});conflicts++}else safeGone.push(String(id))}
+  for(let i=0;i<safeGone.length;i+=150){verifyWrite();const {error}=await sb.from(table).delete().in(col,safeGone.slice(i,i+150));if(error)throw error}
+  verifyWrite();const merged={...prev};safe.forEach(r=>merged[String(r[col])]=syncHash(r.payload));safeGone.forEach(id=>delete merged[id]);SUPA_SYNC.hashes[kind]=merged;const ids=new Set(remoteSet);safe.forEach(r=>ids.add(String(r[col])));safeGone.forEach(id=>ids.delete(id));SUPA_SYNC.remoteIds[kind]=ids;return {changed:safe.length,conflicts}
  };
 
  syncPushAll=async function(){
   if(SUPA_SYNC.cloudHydratedUser!==String(SUPA_SYNC.session?.user?.id||''))return {ok:false,skipped:true,message:'Chưa tải dữ liệu Cloud; không ghi dữ liệu trên máy lên Cloud.'};
   // v1.0.85: Không dừng toàn bộ hàng đợi vì số lượng xung đột.
   // syncUpsert() vẫn tách riêng bản ghi xung đột, chỉ gửi các bản ghi an toàn.
-  if(SUPA_SYNC.deletingWorkers)return {ok:false,skipped:true,message:'Đang xử lý công nhân.'};if(!SUPA_SYNC.ready||!SUPA_SYNC.enabled)return {ok:false,skipped:true,message:'Đồng bộ chưa sẵn sàng.'};if(SUPA_SYNC.applying)return {ok:false,skipped:true,message:'Đang tải dữ liệu từ Supabase.'};if(SUPA_SYNC.pushing)return {ok:false,skipped:true,message:'Đang có phiên đồng bộ khác.'};SUPA_SYNC.pushing=true;SUPA_SYNC.lastError='';try{for(const k of ['workers','archive','logs','attendance','registrations','rooms','resStatus','resHistory'])await syncUpsert(k);await syncPushAlertReads();await syncPushState();SUPA_SYNC.lastSync=Date.now();SUPA_SYNC.pending=SUPA_SYNC.conflicts.length>0;try{localStorage.setItem('ktx_sb_sync_pending',SUPA_SYNC.pending?'true':'false')}catch(e){}if(SUPA_SYNC.conflicts.length){syncSetStatus(`Phát hiện ${SUPA_SYNC.conflicts.length} xung đột dữ liệu · cần xác nhận`,'warn');return {ok:true,conflicts:SUPA_SYNC.conflicts.length,at:SUPA_SYNC.lastSync}}syncSetStatus('Đã đồng bộ dữ liệu lên Supabase','ok');return {ok:true,conflicts:0,at:SUPA_SYNC.lastSync}}catch(e){SUPA_SYNC.lastError=e.message||String(e);SUPA_SYNC.pending=true;/* V34: no local pending record */syncSetStatus('Lỗi đồng bộ: '+SUPA_SYNC.lastError,'bad');return {ok:false,error:SUPA_SYNC.lastError}}finally{SUPA_SYNC.pushing=false;if(page==='sync')syncPage();syncFooter()}};
+  if(SUPA_SYNC.deletingWorkers)return {ok:false,skipped:true,message:'Đang xử lý công nhân.'};if(!SUPA_SYNC.ready||!SUPA_SYNC.enabled)return {ok:false,skipped:true,message:'Đồng bộ chưa sẵn sàng.'};if(SUPA_SYNC.applying)return {ok:false,skipped:true,message:'Đang tải dữ liệu từ Supabase.'};if(SUPA_SYNC.pushing)return {ok:false,skipped:true,message:'Đang có phiên đồng bộ khác.'};SUPA_SYNC.pushing=true;SUPA_SYNC.lastError='';try{for(const k of ['workers','logs','attendance','registrations','rooms','resStatus','resHistory'])await syncUpsert(k);await syncPushAlertReads();await syncPushState();SUPA_SYNC.lastSync=Date.now();SUPA_SYNC.pending=SUPA_SYNC.conflicts.length>0;try{localStorage.setItem('ktx_sb_sync_pending',SUPA_SYNC.pending?'true':'false')}catch(e){}if(SUPA_SYNC.conflicts.length){syncSetStatus(`Phát hiện ${SUPA_SYNC.conflicts.length} xung đột dữ liệu · cần xác nhận`,'warn');return {ok:true,conflicts:SUPA_SYNC.conflicts.length,at:SUPA_SYNC.lastSync}}syncSetStatus('Đã đồng bộ dữ liệu lên Supabase','ok');return {ok:true,conflicts:0,at:SUPA_SYNC.lastSync}}catch(e){SUPA_SYNC.lastError=e.message||String(e);SUPA_SYNC.pending=true;/* V34: no local pending record */syncSetStatus('Lỗi đồng bộ: '+SUPA_SYNC.lastError,'bad');return {ok:false,error:SUPA_SYNC.lastError}}finally{SUPA_SYNC.pushing=false;if(page==='sync')syncPage();syncFooter()}};
 
  // V12: Keep the safe, atomic, read-only-first syncPullAll and pending-aware
  // syncScheduleReload declared above. The legacy overrides previously tried to
@@ -1829,16 +2768,8 @@ async function safetyPage(){
    if(!online()||!SUPA_SYNC.enabled||!SUPA_SYNC.ready||!SUPA_SYNC.pending)return;
    // v1.0.91: Never replay a stale browser queue unattended.
    syncSetStatus('Thay đổi cục bộ chưa được Cloud xác nhận. Cần đối chiếu trước khi gửi lại.','warn');
-   return;
-   clearTimeout(retryTimer);
-   const n=Math.min(retryCount()+1,8),delay=Math.min(60000,[0,5000,10000,20000,30000,45000,60000,60000,60000][n]||60000);
-   setNum(Q_RETRY,n);setNum(Q_NEXT,Date.now()+delay);
-   retryTimer=setTimeout(async()=>{
-     if(!online()||!SUPA_SYNC.enabled||!SUPA_SYNC.ready)return;
-     const r=await syncPushAll();
-     if(r&&r.ok&&!r.conflicts&&!SUPA_SYNC.pending)clearQueueMeta();
-     else if(SUPA_SYNC.pending&&!SUPA_SYNC.conflicts.length)scheduleRetry();
-   },delay);
+   // Do not auto-submit stale queued changes. The unreachable timer implementation
+   // was removed; a user must explicitly reconcile and submit pending changes.
  }
  function fmtTime(t){return t?new Date(t).toLocaleString('vi-VN'):'—'}
  function renderOfflinePanel(){
@@ -1847,7 +2778,7 @@ async function safetyPage(){
    const isOn=online(),pending=!!SUPA_SYNC.pending,qAt=queuedAt(),next=getNum(Q_NEXT),retry=retryCount();
    const card=document.createElement('div');card.className='card sync-offline-card';
    const state=!isOn?'bad':pending?'warn':'ok',label=!isOn?'Mất kết nối':pending?'Đang chờ gửi':'Đã đồng bộ';
-   card.innerHTML=`<div class="sync-offline-head"><div><h3>Trạng thái thay đổi chưa lưu Cloud</h3><div class="mut" style="font-size:10px;margin-top:2px">Thay đổi chưa được Supabase xác nhận không phải dữ liệu đã lưu. Sau khi có mạng phải đối chiếu thủ công.  gửi lên Supabase và vẫn áp dụng cơ chế chống xung đột đa máy.</div></div><span class="sync-offline-badge ${state}">${label}</span></div><div class="sync-offline-grid"><div class="sync-offline-kpi"><span>Kết nối</span><b>${isOn?'Có Internet':'Ngoại tuyến'}</b></div><div class="sync-offline-kpi"><span>Thay đổi chờ gửi</span><b>${pending?'Có':'Không'}</b></div><div class="sync-offline-kpi"><span>Bắt đầu chờ</span><b>${pending&&qAt?fmtTime(qAt):'—'}</b></div><div class="sync-offline-kpi"><span>Tự thử lại</span><b>${pending&&next?fmtTime(next):(retry?retry+' lần':'—')}</b></div></div><div class="sync-actions" style="margin-top:9px"><button class="btn g sm" id="sy_retry_now" ${(!isOn||!SUPA_SYNC.enabled||!SUPA_SYNC.ready)?'disabled':''}>Gửi hàng đợi ngay</button></div><div class="sync-offline-note">Không tạo bản ghi thao tác riêng khi offline; ứng dụng giữ trạng thái dữ liệu hiện tại trên máy và đồng bộ phần thay đổi khi kết nối trở lại. Nếu Cloud cũng đã thay đổi cùng bản ghi, STEP106 sẽ yêu cầu chọn bản cần giữ thay vì tự ghi đè.</div>`;
+   card.innerHTML=`<div class="sync-offline-head"><div><h3>Trạng thái thay đổi chưa lưu Cloud</h3><div class="mut" style="font-size:10px;margin-top:2px">Thay đổi chưa được Supabase xác nhận không phải dữ liệu đã lưu. Sau khi có mạng cần đối chiếu thay đổi với Supabase trước khi gửi thủ công; không tự phát lại dữ liệu cũ.</div></div><span class="sync-offline-badge ${state}">${label}</span></div><div class="sync-offline-grid"><div class="sync-offline-kpi"><span>Kết nối</span><b>${isOn?'Có Internet':'Ngoại tuyến'}</b></div><div class="sync-offline-kpi"><span>Thay đổi chờ gửi</span><b>${pending?'Có':'Không'}</b></div><div class="sync-offline-kpi"><span>Bắt đầu chờ</span><b>${pending&&qAt?fmtTime(qAt):'—'}</b></div><div class="sync-offline-kpi"><span>Gửi lại tự động</span><b>Đã tắt để bảo vệ dữ liệu</b></div></div><div class="sync-actions" style="margin-top:9px"><button class="btn g sm" id="sy_retry_now" ${(!isOn||!SUPA_SYNC.enabled||!SUPA_SYNC.ready)?'disabled':''}>Gửi hàng đợi ngay</button></div><div class="sync-offline-note">Không tạo bản ghi thao tác riêng khi offline; ứng dụng giữ trạng thái dữ liệu hiện tại trên máy và không tự động gửi lại sau khi kết nối trở lại. Nếu Cloud cũng đã thay đổi cùng bản ghi, STEP106 sẽ yêu cầu chọn bản cần giữ thay vì tự ghi đè.</div>`;
    root.prepend(card);
    const b=card.querySelector('#sy_retry_now');if(b)b.onclick=async()=>{if(!online())return alert('Thiết bị đang mất mạng.');markQueued();const r=await syncPushAll();if(r&&r.ok&&!r.conflicts&&!SUPA_SYNC.pending){clearQueueMeta();syncSetStatus('Hàng đợi đã được gửi lên Supabase','ok')}else if(SUPA_SYNC.pending&&!SUPA_SYNC.conflicts.length)scheduleRetry();syncPage()};
  }
@@ -1876,6 +2807,25 @@ async function safetyPage(){
    else if((!r||!r.ok)&&SUPA_SYNC.pending&&!SUPA_SYNC.conflicts.length){syncSetStatus('Chưa xác nhận Cloud. Kiểm tra trạng thái đồng bộ trước khi thao tác tiếp.','warn')}
    return r;
  };
+ // Stage 06: the final syncPushAll wrapper is the active one (earlier versions
+ // are re-assigned above). After a successful write with no pending conflicts,
+ // resume any Realtime changes recorded during that write. Never pull from
+ // Cloud while unresolved local changes still exist.
+ const stage06Push=syncPushAll;
+ syncPushAll=async function(){
+   const result=await stage06Push();
+   if(result?.ok&&!SUPA_SYNC.pending&&!SUPA_SYNC.pushing&&
+      (ktxP41QueuedKinds.size||ktxP41FullRequired||ktxEgressV2Dirty)&&
+      SUPA_SYNC.enabled&&SUPA_SYNC.ready){
+     ktxEgressV2Dirty=true;
+     if(!document.hidden){
+       clearTimeout(SUPA_SYNC.reloadTimer);
+       SUPA_SYNC.reloadTimer=setTimeout(ktxEgressV2Flush,1000);
+     }
+   }
+   return result;
+ };
+ window.KTX_SUPA_SYNC={get ready(){return SUPA_SYNC.ready},get applying(){return SUPA_SYNC.applying},schedulePush:syncSchedulePush,push:syncPushAll};
  const oldPage107=syncPage;syncPage=function(){oldPage107();renderOfflinePanel()};
  window.addEventListener('offline',()=>{if(SUPA_SYNC.enabled&&SUPA_SYNC.ready){markQueued();syncSetStatus('Mất mạng · mọi thay đổi mới sẽ chờ đồng bộ','warn');if(page==='sync')syncPage();syncFooter()}});
  window.addEventListener('online',()=>{if(!SUPA_SYNC.enabled||!SUPA_SYNC.ready)return;syncSetStatus(SUPA_SYNC.pending?'Đã có mạng · chưa phát lại dữ liệu cũ; cần đối chiếu':'Đã kết nối lại Internet',SUPA_SYNC.pending?'warn':'ok');if(page==='sync')syncPage();syncFooter();if(!SUPA_SYNC.pending&&typeof syncScheduleReload==='function')syncScheduleReload()});
@@ -2032,13 +2982,17 @@ async function safetyPage(){
    const actors=[...new Set(visibleLogs.map(ktxAuditActorDisplay).filter(Boolean))].sort();
    const acts=[...new Set(visibleLogs.map(auditAction).filter(Boolean))].sort();
    $('log').innerHTML=`<div class="card"><div class="log-toolbar"><input id="lgq" placeholder="Tìm hành động, công nhân, KTX, chi tiết..." style="flex:1;min-width:220px"><select id="lga"><option value="">Tất cả hành động</option>${acts.map(x=>`<option>${esc(x)}</option>`).join('')}</select><select id="lgu"><option value="">Tất cả người dùng</option>${actors.map(x=>`<option>${esc(x)}</option>`).join('')}</select><input id="lgd" type="date"></div><div id="lgbody"></div></div>`;
+   let logPage=1;
+   let logPageSize=50;
    const render=()=>{
      const q=sa($('lgq').value),a=$('lga').value,u=$('lgu').value,d=$('lgd').value;
      const list=visibleLogs.filter(l=>(!a||auditAction(l)===a)&&(!u||ktxAuditActorDisplay(l)===u)&&(!d||String(l.day||'')===d)&&(!q||sa([l.a,l.d,auditAction(l),ktxAuditActorDisplay(l),l.workerName,displayAuditKtx(l),l.workerDay,l.room,JSON.stringify(l.fields||[]),JSON.stringify(l.changes||[])].join(' ')).includes(q)));
-     const shown=list.slice(0,500);
+     const pages=Math.max(1,Math.ceil(list.length/logPageSize));
+     logPage=Math.max(1,Math.min(logPage,pages));
+     const shown=list.slice((logPage-1)*logPageSize,logPage*logPageSize);
      const unassigned=shown.filter(l=>isGenericExit(l)&&!displayAuditKtx(l)).length;
      const details=shown.filter(l=>l.a==='EXIT_KTX_DETAIL').length;
-     $('lgbody').innerHTML=`<div class="mut" style="margin-bottom:8px">${shown.length} bản ghi hiển thị / ${visibleLogs.length} tổng bản ghi${details?' · '+details+' bản ghi KTX đối soát':''}${unassigned?' · '+unassigned+' lần xóa chưa lưu KTX':''}</div><div class="wrap"><table><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>KTX liên quan</th><th>Chi tiết</th></tr>${shown.map(l=>{
+     $('lgbody').innerHTML=`<div class="mut" style="margin-bottom:8px">${shown.length} bản ghi trang ${logPage}/${pages} · ${list.length} bản ghi phù hợp / ${visibleLogs.length} tổng bản ghi${details?' · '+details+' bản ghi KTX đối soát':''}${unassigned?' · '+unassigned+' lần xóa chưa lưu KTX':''}</div><div class="wrap"><table><tr><th>Thời gian</th><th>Người thực hiện</th><th>Hành động</th><th>KTX liên quan</th><th>Chi tiết</th></tr>${shown.map(l=>{
        const w=l.workerId?W.find(x=>String(x.id)===String(l.workerId)):null;
        const ch=Array.isArray(l.changes)?l.changes:[];
        const afterField=field=>{const hit=ch.find(c=>String(c.field||'').toLowerCase()===field);return hit?String(hit.to??hit.after??'').trim():''};
@@ -2056,10 +3010,18 @@ async function safetyPage(){
        const kCell=isWorkerAdd?esc(displayKtx):(k?`<b>${esc(k)}</b>${l.workerDay?' · '+esc(l.workerDay):''}${l.room?' · P.'+esc(l.room):''}`:(isDelete?'Chưa ghi nhận':'—'));
        const addDescription=isWorkerAdd?`${l.a==='QR_CHECKIN'||/duyệt đăng ký vào KTX qua QR/i.test(description)?'Duyệt đăng ký vào':'Thêm 1 công nhân'}${addedName?' · '+addedName:''} · ${displayKtx}`:'';
        return `<tr><td>${esc(l.t||eventTime109(l))}</td><td class="log-actor">${esc(ktxAuditActorDisplay(l))}<div class="mut" style="font-size:9px">${esc(l.role||'')}</div></td><td><span class="tag">${esc(auditAction(l))}</span></td><td style="white-space:nowrap">${kCell}</td><td><div class="log-detail">${isWorkerAdd?esc(addDescription):`${w?`<button class="log-worker-link" data-log-worker="${esc(w.id)}">${esc(l.workerName||w.name)}</button> · `:''}${esc(description)}`}</div>${isExit?'<span class="mut" style="font-size:10px">Bản ghi bổ sung vị trí, không tính thêm 1 lượt giảm.</span>':''}${paired?'<span class="mut" style="font-size:10px">KTX đối soát từ bản ghi vị trí cùng thao tác; không thay đổi nhật ký gốc.</span>':''}${!isWorkerAdd&&ch.length?`<details class="ktx148-audit-detail"><summary>Thay đổi hồ sơ <span class="ktx148-count">${ch.length} trường</span><span class="ktx148-hint">Bấm để xem</span></summary><div class="ktx148-audit-grid">${ch.map(c=>`<div class="ktx148-audit-item"><span class="ktx148-audit-label">${esc(c.label||LABELS109[c.field]||c.field||'Trường')}</span><span class="ktx148-audit-value">${fmt81(c.from)!=='—'?`<s>${esc(fmt81(c.from))}</s><span class="ktx148-arrow">→</span>`:''}<b>${esc(fmt81(c.to))}</b></span></div>`).join('')}</div></details>`:''}</td></tr>`
-     }).join('')}</table></div>`;
+     }).join('')}</table></div><div class="ktx-log-pagination" role="navigation" aria-label="Phân trang Nhật ký hệ thống"><label>Số dòng <select id="lgPageSize">${[50,100,150,200].map(n=>`<option value="${n}" ${logPageSize===n?'selected':''}>${n}</option>`).join('')}</select></label><button type="button" class="btn s sm" id="lgFirstPage" ${logPage<=1?'disabled':''}>Đầu</button><button type="button" class="btn s sm" id="lgPrevPage" ${logPage<=1?'disabled':''}>Trước</button><span class="mut">Trang ${logPage}/${pages}</span><button type="button" class="btn s sm" id="lgNextPage" ${logPage>=pages?'disabled':''}>Sau</button><button type="button" class="btn s sm" id="lgLastPage" ${logPage>=pages?'disabled':''}>Cuối</button><label>Đến trang <input id="lgJumpPage" type="number" min="1" max="${pages}" value="${logPage}" aria-label="Đến trang Nhật ký"></label><button type="button" class="btn s sm" id="lgGoPage">Đi</button></div>`;
+     // Thanh phân trang ở cuối danh sách, ngay sau bảng nhật ký.
+     $('lgPrevPage').onclick=()=>{if(logPage>1){logPage--;render()}};
+     $('lgNextPage').onclick=()=>{if(logPage<pages){logPage++;render()}};
+     $('lgFirstPage').onclick=()=>{logPage=1;render()};
+     $('lgLastPage').onclick=()=>{logPage=pages;render()};
+     $('lgPageSize').onchange=e=>{const v=Number(e.target.value);if(![50,100,150,200].includes(v))return;logPageSize=v;logPage=1;render()};
+     $('lgGoPage').onclick=()=>{const target=Number($('lgJumpPage').value);if(!Number.isInteger(target)||target<1||target>pages){$('lgJumpPage').focus();return}logPage=target;render()};
+     $('lgJumpPage').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('lgGoPage').click()}};
      document.querySelectorAll('#lgbody [data-log-worker]').forEach(b=>b.onclick=()=>{const w=W.find(x=>String(x.id)===String(b.dataset.logWorker));if(w)view(w)});
    };
-   ['lgq','lga','lgu','lgd'].forEach(id=>$(id).oninput=render);
+   ['lgq','lga','lgu','lgd'].forEach(id=>$(id).oninput=()=>{logPage=1;render()});
    render();
  };
  window.KTX_WORKER_AUDIT109={list:workerAudit109,export:exportWorkerAudit109};
