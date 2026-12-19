@@ -1,0 +1,285 @@
+/* QLKTX Hóc Môn — Tablet Pro V2 / Landscape implementation — 2026-12-01.
+   CSS ONLY. Target is the app's viewport (including reduced Windows windows),
+   not physical device/orientation. No QR, worker, Supabase or reporting changes.
+   Loaded AFTER tablet base + stage4. Undo by removing its link. */
+@media screen and (min-width:900px) and (max-width:1180px) {
+  :root{
+    --ktx-ls-sidebar:160px;--ktx-ls-gap:12px;--ktx-ls-line:#d8e4f3;
+    --ktx-ls-ink:#183d6c;--ktx-ls-surface:#fff;--ktx-ls-bg:#f2f6fc;
+  }
+  html body:not(.auth-locked)>nav{
+    flex:0 0 var(--ktx-ls-sidebar)!important;width:var(--ktx-ls-sidebar)!important;
+    min-width:var(--ktx-ls-sidebar)!important;max-width:var(--ktx-ls-sidebar)!important;
+    padding:8px 6px!important;gap:0!important;
+  }
+  html body:not(.auth-locked)>nav .brand{min-height:51px!important;margin-bottom:13px!important;padding:7px 5px!important;gap:6px!important}
+  html body:not(.auth-locked)>nav .brand :is(img,.logo){max-height:30px!important;max-width:30px!important}
+  html body:not(.auth-locked)>nav :is(button,button.system-hub-nav){
+    font-size:11.5px!important;line-height:1.18!important;min-height:34px!important;
+    padding:7px 6px!important;gap:6px!important;overflow-wrap:normal!important;
+  }
+  html body:not(.auth-locked)>nav button .i{width:15px!important;height:15px!important;flex:0 0 15px!important}
+  html body:not(.auth-locked)>nav .pill{font-size:10px!important;max-width:47px!important;overflow:hidden!important;text-overflow:ellipsis!important}
+  html body:not(.auth-locked)>nav .foot{padding-top:8px!important}
+  html body:not(.auth-locked)>main{
+    flex:1 1 auto!important;width:calc(100% - var(--ktx-ls-sidebar))!important;
+    min-width:0!important;padding:10px 12px 24px!important;overflow-x:hidden!important;
+    background:var(--ktx-ls-bg)!important;
+  }
+  /* One compact title banner; hero photo remains confined to the banner. */
+  html body:not(.auth-locked)>main>.top{
+    min-height:76px!important;padding:10px 13px!important;margin-bottom:12px!important;
+    gap:7px!important;border-radius:12px!important;
+  }
+  html body:not(.auth-locked)>main>.top h2{font-size:20px!important;line-height:1.2!important;margin:0 0 3px!important}
+  html body:not(.auth-locked)>main>.top .mut{font-size:11.5px!important;line-height:1.35!important;max-width:62ch!important}
+  /* Never clip important tools. Wrap, with compact but touchable hit areas. */
+  html body:not(.auth-locked)>main>.top>#tools.top-actions:not(.hide){
+    display:flex!important;flex-flow:row wrap!important;justify-content:flex-start!important;
+    gap:7px!important;padding:8px!important;margin:0!important;border:1px solid #e2ecf7!important;
+    background:rgba(255,255,255,.95)!important;max-width:100%!important;overflow:visible!important;
+  }
+  html body:not(.auth-locked)>main>.top>#tools.top-actions>:is(button,select,label):not(.hide){
+    flex:0 0 auto!important;width:auto!important;min-width:0!important;max-width:100%!important;
+    min-height:38px!important;height:auto!important;font-size:11.5px!important;
+    padding:7px 10px!important;white-space:normal!important;line-height:1.25!important;
+  }
+  html body:not(.auth-locked)>main>.top>#tools.top-actions>select{flex:0 1 165px!important}
+  /* Standardize lightweight information density; keep captions and every action accessible. */
+  html body:not(.auth-locked)>main>section:not(.hide){font-size:13px!important;line-height:1.4!important}
+  html body:not(.auth-locked)>main>section:not(.hide) :is(.card,.panel){border-color:var(--ktx-ls-line)!important;border-radius:12px!important}
+  html body:not(.auth-locked)>main>section:not(.hide) :is(input,select,textarea){min-width:0;max-width:100%!important;font-size:13px!important}
+  html body:not(.auth-locked)>main>section:not(.hide) :is(button,.btn){line-height:1.25;font-size:12px}
+  html body:not(.auth-locked)>main>section:not(.hide) :is(.toolbar,.actions,.tools,.filter-row,.filters){min-width:0!important;max-width:100%!important;gap:8px}
+  /* Tables: one horizontal scroller, no vertical spelling of headings/IDs. */
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal)
+    :is(.wrap,.table-wrap,.table-scroll,.table-scroller,.qr238-history-scroll){
+    overflow-x:auto!important;max-width:100%!important;min-width:0!important;overscroll-behavior-x:contain;
+  }
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal) table :is(th,td){
+    font-size:12px!important;line-height:1.3!important;word-break:normal!important;overflow-wrap:normal!important;
+    vertical-align:middle!important;
+  }
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal) table th{
+    white-space:nowrap!important;font-size:11.5px!important;min-height:40px!important;
+  }
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal) table td{
+    padding-block:8px!important;
+  }
+  html body:not(.auth-locked) #work #wl table.cmp2{min-width:1050px!important;width:max-content!important;table-layout:auto!important}
+  html body:not(.auth-locked) #work #wl table.cmp2 :is(th,td){
+    font-size:11.5px!important;white-space:nowrap!important;padding:8px 7px!important;
+  }
+  html body:not(.auth-locked) #work #wl table.cmp2 :is(th,td):nth-child(3){min-width:160px!important}
+  html body:not(.auth-locked) #work .worker-filters{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+  html body:not(.auth-locked) #work :is(.worker-search,.worker-search-row){width:100%!important;max-width:100%!important}
+  /* Dashboard: 3x2 KPI and two readable analytics panels; retain data and labels. */
+  html body[data-page="home"] #home .g4{
+    display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:9px!important;
+  }
+  html body[data-page="home"] #home .g4 > *{min-width:0!important;max-width:100%!important}
+  html body[data-page="home"] #home .home-analytics{
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;
+  }
+  html body[data-page="home"] #home .home-analytics>.card{min-width:0!important;margin:0!important}
+  html body[data-page="home"] #home .gender-kpis{gap:8px!important}
+  /* QR stays as one banner with approval navigation, and the approved action icons remain untouched. */
+  html body[data-page="qr"] #qr>.qr224-heading{min-height:80px!important;padding-top:9px!important;padding-bottom:9px!important}
+  html body[data-page="qr"] #qr>.qr224-heading h1{font-size:20px!important;line-height:1.2!important}
+  html body[data-page="qr"] #qr>.qr224-heading p{font-size:11px!important;line-height:1.3!important}
+  html body[data-page="qr"] #qr>.qr224-tabs{
+    gap:5px!important;padding-right:10px!important;align-content:center!important;
+  }
+  html body[data-page="qr"] #qr>.qr224-tabs>.btn{font-size:11px!important;min-height:34px!important;padding:7px 8px!important}
+  html body[data-page="qr"] #qr #qb .qr-in-cards:not(.qr-out-cards){gap:4px!important}
+  html body[data-page="qr"] #qr #qb :is(.qr-in-card,.qr-out-card){max-width:100%!important}
+  html body[data-page="qr"] #qr #qb .qr-in-actions-icons{flex-wrap:nowrap!important;gap:4px!important}
+  /* Archive: compact summary and filtering; preserve all history controls and pager. */
+  html body[data-page="arc"] #arc :is(.row,.arc-toolbar){flex-wrap:wrap!important;gap:7px!important}
+  html body[data-page="arc"] #arc input[type="date"]{min-width:128px!important}
+  html body[data-page="arc"] #arc :is(.arc130-table,.table-wrap){max-width:100%!important;overflow-x:auto!important}
+  /* Meal report, system tiles and log search align with shared control rhythm. */
+  html body[data-page="reports"] #reports :is(.row,.toolbar),
+  html body[data-page="meal"] #meal :is(.row,.toolbar){gap:8px!important;flex-wrap:wrap!important}
+  html body[data-page="sysfunc"] #sysfunc .sysfunc-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important}
+  html body[data-page="sysfunc"] #sysfunc .sysfunc-btn{min-height:86px!important;max-width:100%!important}
+  html body[data-page="log"] #log :is(.row,.toolbar,.filters){flex-wrap:wrap!important;gap:7px!important}
+  /* Dialog sizing accounts for reduced windows and does not conceal action buttons. */
+  html body:not(.auth-locked) dialog[open]{width:min(780px,calc(100vw - 40px))!important;max-width:calc(100vw - 40px)!important;max-height:calc(100dvh - 44px)!important;overflow-y:auto!important;box-sizing:border-box!important}
+  html body:not(.auth-locked) dialog[open] :is(.row,.actions,.toolbar){max-width:100%!important;flex-wrap:wrap!important;gap:8px!important}
+  html body:not(.auth-locked) #menuview iframe{max-width:100%!important;width:100%!important;min-width:0!important}
+}
+/* At the cramped 900–990px end, keep charts readable rather than force two columns. */
+@media screen and (min-width:900px) and (max-width:990px){
+  html body[data-page="home"] #home .home-analytics{grid-template-columns:minmax(0,1fr)!important}
+  html body:not(.auth-locked)>main>.top>#tools.top-actions>:is(button,label,select){padding:6px 8px!important;font-size:11px!important}
+}
+
+/* Tablet Pro V2 LANDSCAPE — approved compact 80% density (2026-12-01).
+   Intentionally scale individual controls; NO zoom/transform of app.
+   Only 900–1180 CSS px; PC and portrait/mobile remain untouched. */
+@media screen and (min-width:900px) and (max-width:1180px) {
+  :root{
+    --ktx-ls-sidebar:132px;
+    --ktx-ls-gap:9px;
+    --ktx-ls-control-h:32px;
+    --ktx-ls-body-font:11px;
+    --ktx-ls-muted-font:10px;
+  }
+  html body:not(.auth-locked)>nav{
+    padding:6px 5px!important;
+  }
+  html body:not(.auth-locked)>nav .brand{
+    min-height:42px!important;margin-bottom:9px!important;
+    padding:5px 4px!important;gap:4px!important;
+    border-radius:9px!important;
+  }
+  html body:not(.auth-locked)>nav .brand :is(img,.logo){
+    max-height:25px!important;max-width:25px!important;
+  }
+  html body:not(.auth-locked)>nav :is(button,button.system-hub-nav){
+    min-height:29px!important;padding:5px 5px!important;
+    gap:4px!important;font-size:10px!important;line-height:1.18!important;
+  }
+  html body:not(.auth-locked)>nav button .i{
+    width:13px!important;height:13px!important;flex:0 0 13px!important;
+  }
+  html body:not(.auth-locked)>nav .pill{font-size:9px!important;max-width:37px!important}
+  html body:not(.auth-locked)>main{
+    padding:8px 9px 18px!important;
+  }
+  html body:not(.auth-locked)>main>.top{
+    min-height:62px!important;padding:8px 10px!important;
+    margin-bottom:9px!important;gap:5px!important;border-radius:10px!important;
+  }
+  html body:not(.auth-locked)>main>.top h2{
+    font-size:17px!important;line-height:1.17!important;margin:0 0 2px!important;
+  }
+  html body:not(.auth-locked)>main>.top .mut{
+    font-size:10px!important;line-height:1.25!important;
+  }
+  html body:not(.auth-locked)>main>.top>#tools.top-actions:not(.hide){
+    gap:5px!important;padding:6px!important;border-radius:9px!important;
+  }
+  html body:not(.auth-locked)>main>.top>#tools.top-actions>:is(button,select,label):not(.hide){
+    min-height:32px!important;max-height:none!important;
+    padding:5px 8px!important;font-size:10px!important;
+  }
+  html body:not(.auth-locked)>main>.top>#tools.top-actions>select{flex-basis:135px!important}
+  html body:not(.auth-locked)>main>section:not(.hide){
+    font-size:11px!important;line-height:1.34!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) :is(.card,.panel){
+    border-radius:10px!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) :is(input,select,textarea){
+    font-size:11px!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) :is(input:not([type=checkbox]):not([type=radio]),select){
+    min-height:31px!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) :is(button,.btn){
+    font-size:10.5px!important;line-height:1.22!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) :is(.toolbar,.actions,.tools,.filter-row,.filters){
+    gap:6px!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) :is(h1,h2){
+    font-size:17px!important;line-height:1.23!important;
+  }
+  html body:not(.auth-locked)>main>section:not(.hide) h3{
+    font-size:13px!important;line-height:1.25!important;
+  }
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal) table :is(th,td){
+    font-size:10.5px!important;line-height:1.27!important;
+  }
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal) table th{
+    font-size:10px!important;min-height:32px!important;
+  }
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#log,#qr,#attendance,#reports,#meal) table td{
+    padding-block:6px!important;
+  }
+  html body:not(.auth-locked) #work #wl table.cmp2{min-width:880px!important}
+  html body:not(.auth-locked) #work #wl table.cmp2 :is(th,td){
+    font-size:10px!important;padding:6px 5px!important;
+  }
+  html body:not(.auth-locked) #work #wl table.cmp2 :is(th,td):nth-child(3){min-width:135px!important}
+  html body:not(.auth-locked) #work .worker-filters{gap:6px!important}
+  html body[data-page=home] #home .g4{gap:7px!important}
+  html body[data-page=home] #home .home-analytics{gap:8px!important}
+  html body[data-page=home] #home .gender-kpis{gap:6px!important}
+  html body[data-page=qr] #qr>.qr224-heading{
+    min-height:64px!important;padding:7px 9px!important;border-radius:10px!important;
+  }
+  html body[data-page=qr] #qr>.qr224-heading h1{font-size:17px!important}
+  html body[data-page=qr] #qr>.qr224-heading p{font-size:10px!important}
+  html body[data-page=qr] #qr>.qr224-tabs{gap:4px!important;padding-right:8px!important}
+  html body[data-page=qr] #qr>.qr224-tabs>.btn{
+    font-size:10px!important;min-height:30px!important;padding:5px 7px!important;
+  }
+  html body[data-page=qr] #qr #qb .qr-in-cards:not(.qr-out-cards){gap:3px!important}
+  html body[data-page=qr] #qr #qb .qr-in-actions-icons{gap:3px!important}
+  html body[data-page=arc] #arc :is(.row,.arc-toolbar){gap:5px!important}
+  html body[data-page=arc] #arc input[type=date]{min-width:108px!important}
+  html body[data-page=sysfunc] #sysfunc .sysfunc-grid{gap:7px!important}
+  html body[data-page=sysfunc] #sysfunc .sysfunc-btn{min-height:70px!important}
+  html body:not(.auth-locked) dialog[open]{
+    width:min(660px,calc(100vw - 32px))!important;
+    max-width:calc(100vw - 32px)!important;
+    max-height:calc(100dvh - 34px)!important;
+    border-radius:11px!important;
+  }
+  html body:not(.auth-locked) dialog[open] :is(.row,.actions,.toolbar){gap:6px!important}
+}
+
+/* Landscape FIX 2026-12-01: no body-level zoom or virtual 125% width.
+   Uniform compact density is provided by the 80% styles above.
+   Correct the viewport, keep the sidebar legible and size cards naturally. */
+@media screen and (min-width:900px) and (max-width:1180px) and (orientation:landscape){
+  html{zoom:1!important;width:100%!important;overflow-x:hidden!important}
+  html body:not(.auth-locked){
+    zoom:1!important;width:100%!important;max-width:100%!important;
+    min-height:100dvh!important;box-sizing:border-box!important;
+    display:flex!important;overflow-x:hidden!important;
+  }
+  :root{--ktx-ls-sidebar:174px}
+  html body:not(.auth-locked)>nav{
+    flex:0 0 174px!important;width:174px!important;min-width:174px!important;
+    max-width:174px!important;box-sizing:border-box!important;
+  }
+  html body:not(.auth-locked)>nav :is(button,button.system-hub-nav){
+    min-height:30px!important;font-size:10.5px!important;
+    line-height:1.25!important;padding:5px 7px!important;
+    word-break:normal!important;overflow-wrap:normal!important;
+  }
+  html body:not(.auth-locked)>nav .pill{flex-shrink:0!important;max-width:44px!important}
+  html body:not(.auth-locked)>main{
+    flex:1 1 0%!important;width:calc(100% - 174px)!important;
+    min-width:0!important;max-width:none!important;
+    height:100dvh!important;overflow-x:hidden!important;overflow-y:auto!important;
+    box-sizing:border-box!important;
+  }
+  html body[data-page=home] #home .g4{
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:8px!important;width:100%!important;
+  }
+  html body[data-page=home] #home .g4>.card{
+    width:auto!important;min-width:0!important;max-width:100%!important;
+    margin:0!important;padding:10px!important;box-sizing:border-box!important;
+  }
+  html body[data-page=home] #home .home-analytics{
+    width:100%!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+  }
+  html body[data-page=home] #home .g4 .kpi{font-size:23px!important}
+  html body[data-page=home] #home .g4 .lbl{font-size:10px!important}
+  html body[data-page=home] #home .g4 .sub{font-size:10px!important;line-height:1.35!important}
+  html body:not(.auth-locked)>main>section:not(.hide){
+    width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important;
+  }
+}
+@media screen and (min-width:1080px) and (max-width:1180px) and (orientation:landscape){
+  html body[data-page=home] #home .g4{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+}
+@media screen and (min-width:900px) and (max-width:1000px) and (orientation:landscape){
+  html body[data-page=home] #home .home-analytics{grid-template-columns:minmax(0,1fr)!important}
+}

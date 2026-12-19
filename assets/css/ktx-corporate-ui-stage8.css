@@ -1,0 +1,35 @@
+/* QLKTX Corporate Blue Stage 8 – final static UI QA refinements.
+   VISUAL ONLY: No JavaScript listeners, business rules, data writes or API behavior changed. */
+:root{--cb8-focus:#2563eb;--cb8-hairline:#d9e4f2}
+/* Protect controls and scroll regions against narrow embedded/mobile layouts. */
+#work,#qr,#meal,#menuview{min-width:0}
+#work .ktx250-worker-table-scroll{max-width:100%;overscroll-behavior-inline:contain;scrollbar-width:thin}
+#work .ktx250-worker-table-scroll :is(th,td){box-sizing:border-box}
+#work .ktx250-worker-table-scroll .cmp2 .nm b{max-width:none;white-space:nowrap;overflow:visible;text-overflow:clip}
+#qr #qb :is(.qr-in-card,.qr-in-card-main,.qr-in-actions){min-width:0}
+#qr #qb .qr-in-card :is(strong,small,.qr-in-meta){overflow-wrap:break-word}
+#meal #mp_cards>.card{min-width:0}
+#meal #mp_cards>.card :is(button,input,select,textarea){max-width:100%;box-sizing:border-box}
+/* Avoid disabled/loading controls looking tappable; preserve all original handlers. */
+:where(#work,#qr,#meal) :is(button,.btn):disabled{cursor:not-allowed}
+/* Longer status/error texts should wrap rather than expand the viewport. */
+#toast.toast,#meal :is(.mp-err,.mp-notice,.mp-warning),#qr #qb .qr-compact-alert{overflow-wrap:anywhere;white-space:normal}
+/* Uniform keyboard navigation with visible high-contrast focus. */
+:where(#work,#qr,#meal,#menuview) :is(button,.btn,input,select,textarea,a[href]):focus-visible{outline:2px solid var(--cb8-focus);outline-offset:2px}
+/* Dialog controls remain accessible when screen height or keyboard space is limited. */
+#cfd,#ktxBrandDlg{max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:760px){
+  /* Prevent iOS focus-zoom on small form text. */
+  #work :is(input,select,textarea),#qr #qb :is(input,select,textarea),#meal :is(input,select,textarea){font-size:16px}
+  #qr #qb .qr-in-actions :is(button,.btn),#work .worker-filters :is(button,select),#meal .ctl :is(button,select){min-height:44px}
+  #work .ktx250-worker-table-scroll{touch-action:pan-x pan-y}
+  #cfd,#ktxBrandDlg{max-width:calc(100vw - 16px)}
+}
+@media(max-width:380px){
+  #qr #qb .qr-in-actions{display:flex;flex-wrap:wrap;gap:8px}
+  #qr #qb .qr-in-actions :is(button,.btn){flex:1 1 130px;white-space:normal}
+  #meal #mp_cards>.card{padding:10px}
+}
+@media(prefers-reduced-motion:reduce){
+  #qr #qb .qr-in-card,#meal #mp_cards>.card{transition:none!important}
+}

@@ -1,0 +1,54 @@
+/* QLKTX Tablet Pro V2 Landscape — same-origin embedded utilities.
+   Activated ONLY by parent window at 900–1180 CSS px, via class on iframe html.
+   No business logic changes; no hiding data, buttons or desktop/mobile functionality. */
+html.ktx-tablet-landscape,html.ktx-tablet-landscape body{
+  box-sizing:border-box!important;max-width:100%!important;overflow-x:hidden!important;
+  background:#f2f6fc!important;color:#183d6c;
+}
+html.ktx-tablet-landscape body{font-size:13px!important;line-height:1.4!important}
+html.ktx-tablet-landscape :is(.card,.panel,.stats,.stat,.fac-stats){max-width:100%!important;min-width:0!important;box-sizing:border-box!important}
+html.ktx-tablet-landscape :is(input,select,textarea){max-width:100%!important;min-width:0!important;box-sizing:border-box!important;font-size:13px!important}
+html.ktx-tablet-landscape :is(.actions,.toolbar,.tools,.fac-actions,.fac-filters,.filters,.bar){max-width:100%!important;min-width:0!important;gap:8px!important;flex-wrap:wrap!important}
+html.ktx-tablet-landscape :is(button,.btn){font-size:12px!important;line-height:1.25!important}
+html.ktx-tablet-landscape :is(.table-wrap,.scroll,.table-scroll){overflow-x:auto!important;max-width:100%!important;min-width:0!important}
+html.ktx-tablet-landscape table th{font-size:11.5px!important;white-space:nowrap!important;word-break:normal!important}
+html.ktx-tablet-landscape table td{font-size:12px!important;word-break:normal!important}
+/* Facilities: two-column compact statistics and filters; keep all source fields. */
+html.ktx-tablet-landscape .fac-stats{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important}
+html.ktx-tablet-landscape .fac-filters{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+html.ktx-tablet-landscape .fac-tabs{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:7px!important}
+html.ktx-tablet-landscape .fac-actions{justify-content:flex-end!important}
+/* Manual increase/decrease ledger: restore the approved screen, only reflow boxes. */
+html.ktx-tablet-landscape .el10-audit .stats{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important}
+html.ktx-tablet-landscape .el10-audit .controls{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+html.ktx-tablet-landscape .el10-audit .controls>.field:has(#note){grid-column:1/-1!important}
+html.ktx-tablet-landscape .el10-audit .actions{display:flex!important;gap:7px!important;flex-wrap:wrap!important}
+/* Menu vendor: date + meal on first row and vendor full width. */
+html.ktx-tablet-landscape .el10-vendor .filters{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important}
+html.ktx-tablet-landscape .el10-vendor .filters>*:has(#vendor){grid-column:1/-1!important}
+html.ktx-tablet-landscape .el10-vendor .tools{display:flex!important;gap:8px!important;flex-wrap:wrap!important}
+/* Meal-monitoring: preserve all provider input fields, with readable controls. */
+html.ktx-tablet-landscape .ktx-meal-monitor-v2060 .filter{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:9px!important}
+html.ktx-tablet-landscape .ktx-meal-monitor-v2060 .bar{display:flex!important;gap:8px!important;flex-wrap:wrap!important}
+html.ktx-tablet-landscape :is(dialog,[role="dialog"]){max-width:calc(100vw - 30px)!important;max-height:calc(100dvh - 36px)!important;overflow-y:auto!important;box-sizing:border-box!important}
+
+/* Landscape embedded views, ~80% visual density. Class is assigned by parent gate
+   only for app viewport 900–1180 px; mobile/PC code is not changed. */
+html.ktx-tablet-landscape body{font-size:11px!important;line-height:1.32!important}
+html.ktx-tablet-landscape :is(.card,.panel,.stats,.stat,.fac-stats){border-radius:10px!important}
+html.ktx-tablet-landscape :is(input,select,textarea){font-size:11px!important}
+html.ktx-tablet-landscape :is(button,.btn){font-size:10.5px!important;line-height:1.22!important}
+html.ktx-tablet-landscape :is(.actions,.toolbar,.tools,.fac-actions,.fac-filters,.filters,.bar){gap:6px!important}
+html.ktx-tablet-landscape :is(h1,h2){font-size:17px!important;line-height:1.23!important}
+html.ktx-tablet-landscape h3{font-size:13px!important;line-height:1.24!important}
+html.ktx-tablet-landscape table th{font-size:10px!important}
+html.ktx-tablet-landscape table td{font-size:10.5px!important;padding-block:5px!important}
+html.ktx-tablet-landscape .fac-stats{gap:7px!important}
+html.ktx-tablet-landscape .fac-filters{gap:6px!important}
+html.ktx-tablet-landscape .fac-tabs{gap:5px!important}
+html.ktx-tablet-landscape .el10-audit .stats{gap:7px!important}
+html.ktx-tablet-landscape .el10-audit .controls{gap:6px!important}
+html.ktx-tablet-landscape .el10-vendor .filters{gap:7px!important}
+html.ktx-tablet-landscape :is(dialog,[role=dialog]){
+  max-width:calc(100vw - 24px)!important;max-height:calc(100dvh - 28px)!important;
+}

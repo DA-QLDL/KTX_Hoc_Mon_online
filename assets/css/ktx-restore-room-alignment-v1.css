@@ -1,0 +1,130 @@
+/* QLKTX – Điều chuyển / Nghỉ việc – Bố trí chỗ ở khi quay lại
+ * Scope limited to the two restore dialogs; no Supabase or business logic changes.
+ * Important: same grid geometry in PC, tablet and mobile; select/input occupy full second column.
+ */
+html body dialog.qlktx-restore-legacy-dialog,
+html body dialog.ui130-restore-dialog {
+  box-sizing:border-box!important;
+  width:min(500px,calc(100vw - 28px))!important;
+  max-width:calc(100vw - 28px)!important;
+  max-height:calc(100dvh - 28px)!important;
+  margin:auto!important;
+  padding:0!important;
+  overflow-x:hidden!important;
+  overflow-y:auto!important;
+  border:1px solid #d7e2ef!important;
+  border-radius:18px!important;
+  background:#fff!important;
+}
+html body dialog.qlktx-restore-legacy-dialog > form.qlktx-restore-legacy-form,
+html body dialog.ui130-restore-dialog > form.ui130-restore-wrap {
+  box-sizing:border-box!important;
+  width:100%!important;
+  max-width:100%!important;
+  min-width:0!important;
+  margin:0!important;
+  padding:22px!important;
+  display:flex!important;
+  flex-flow:column nowrap!important;
+  align-items:stretch!important;
+  gap:14px!important;
+}
+html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-legacy-fields,
+html body dialog.ui130-restore-dialog .ui130-restore-grid {
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  gap:12px!important;
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  margin:0!important;
+  padding:0!important;
+}
+html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-legacy-fields > .qlktx-restore-field,
+html body dialog.ui130-restore-dialog .ui130-restore-grid > .qlktx-restore-field {
+  box-sizing:border-box!important;
+  display:grid!important;
+  grid-template-columns:110px minmax(0,1fr)!important;
+  gap:12px!important;
+  align-items:center!important;
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  margin:0!important;
+  padding:0!important;
+}
+html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-field > span,
+html body dialog.ui130-restore-dialog .qlktx-restore-field > span {
+  box-sizing:border-box!important;
+  display:block!important;
+  grid-column:1!important;
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  margin:0!important;
+  padding:0!important;
+  font-size:13px!important;
+  line-height:1.35!important;
+  font-weight:650!important;
+  white-space:normal!important;
+  text-align:left!important;
+}
+html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-field > input,
+html body dialog.ui130-restore-dialog .qlktx-restore-field > select {
+  box-sizing:border-box!important;
+  display:block!important;
+  grid-column:2!important;
+  position:static!important;
+  flex:none!important;
+  float:none!important;
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  height:44px!important;
+  min-height:44px!important;
+  margin:0!important;
+  padding:9px 12px!important;
+  font-size:14px!important;
+  line-height:1.4!important;
+  color:#183553!important;
+  border:1px solid #d1deeb!important;
+  border-radius:10px!important;
+  background:#fff!important;
+}
+html body dialog.ui130-restore-dialog .ui130-restore-wrap > label {
+  display:flex!important;
+  flex-direction:column!important;
+  gap:6px!important;
+  width:100%!important;
+  min-width:0!important;
+  box-sizing:border-box!important;
+}
+html body dialog.ui130-restore-dialog .ui130-restore-wrap > label > input {
+  box-sizing:border-box!important;
+  width:100%!important;
+  min-width:0!important;
+  height:44px!important;
+}
+html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-legacy-actions,
+html body dialog.ui130-restore-dialog .ui130-restore-row {
+  display:flex!important;
+  flex-flow:row wrap!important;
+  align-items:center!important;
+  justify-content:flex-end!important;
+  gap:10px!important;
+  width:100%!important;
+  margin-top:2px!important;
+}
+@media(max-width:520px) {
+  html body dialog.qlktx-restore-legacy-dialog > form.qlktx-restore-legacy-form,
+  html body dialog.ui130-restore-dialog > form.ui130-restore-wrap {
+    padding:18px 16px!important;
+  }
+  html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-legacy-fields > .qlktx-restore-field,
+  html body dialog.ui130-restore-dialog .ui130-restore-grid > .qlktx-restore-field {
+    grid-template-columns:88px minmax(0,1fr)!important;
+    gap:10px!important;
+  }
+  html body dialog.qlktx-restore-legacy-dialog .qlktx-restore-field > span,
+  html body dialog.ui130-restore-dialog .qlktx-restore-field > span {font-size:12px!important;}
+}

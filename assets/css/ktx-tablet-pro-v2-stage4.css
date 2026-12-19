@@ -1,0 +1,53 @@
+/* Corporate Blue Tablet Pro V2 — Stage 4, 2026-12-01.
+   Narrow-window and tablet layout polish only. Deliberately no changes to
+   application state, report workflows, mobile UI or desktop >1180 CSS pixels. */
+@media screen and (min-width:761px) and (max-width:1180px){
+  :root{--ktx-t4-border:#d9e5f4;--ktx-t4-focus:#2d70cf;--ktx-t4-shadow:0 3px 12px rgba(24,56,99,.055)}
+  html body:not(.auth-locked)>main{scrollbar-gutter:stable;overscroll-behavior-y:contain}
+  html body:not(.auth-locked)>main>.top{isolation:isolate;overflow:visible!important}
+  html body:not(.auth-locked)>main>.top>#tools.top-actions{min-height:0!important;align-items:center!important;align-content:start!important}
+  html body:not(.auth-locked)>main>.top>#tools.top-actions :is(button,select){flex-shrink:0!important;max-width:100%!important}
+  /* Provide visually clear focus without interfering with existing listeners. */
+  html body:not(.auth-locked)>main :is(button,.btn,input,select,textarea,a):focus-visible{outline:2px solid var(--ktx-t4-focus)!important;outline-offset:2px!important}
+  html body:not(.auth-locked)>main :is(.card,.panel,.tile,.stat-card){min-width:0;box-sizing:border-box;border-color:var(--ktx-t4-border)}
+  html body:not(.auth-locked)>main :is(.toolbar,.actions,.filters,.tools,.filter-row){min-width:0;max-width:100%;box-sizing:border-box}
+  html body:not(.auth-locked)>main :is(.toolbar,.actions,.filters,.filter-row){gap:7px}
+  /* Do not make a wide data table collapse into vertical text. */
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#qr,#log,#reports,#meal,#attendance) :is(.wrap,.table-wrap,.table-scroll,.table-scroller,.qr238-history-scroll){min-width:0!important;max-width:100%!important;overflow-x:auto!important;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#qr,#log,#reports,#meal,#attendance) table :is(th,td){word-break:normal!important;overflow-wrap:normal!important}
+  html body:not(.auth-locked)>main :is(#work,#t6,#t7,#arc,#qr,#log,#reports,#meal,#attendance) table th{white-space:nowrap!important}
+  /* QR approve queue: readable labels and usable icon actions with no new DOM. */
+  html body[data-page="qr"]:not(.auth-locked) #qr #qb :is(.qr-in-cards,.qr-out-cards){min-width:0!important;max-width:100%!important}
+  html body[data-page="qr"]:not(.auth-locked) #qr #qb :is(.qr-in-card,.qr-out-card){box-sizing:border-box!important;max-width:100%!important}
+  html body[data-page="qr"]:not(.auth-locked) #qr #qb :is(.qr-in-card,.qr-out-card) button{touch-action:manipulation}
+  /* Ensure popups remain usable in portrait, including iPad software keyboard. */
+  html body:not(.auth-locked) dialog[open]{max-width:min(92vw,760px)!important;max-height:calc(100dvh - 28px)!important;overscroll-behavior-y:contain;scrollbar-gutter:stable}
+  html body:not(.auth-locked) :is(dialog[open],.modal[open],[role="dialog"]):not(.hide) :is(input,select,textarea){max-width:100%!important;box-sizing:border-box!important}
+  html body:not(.auth-locked) :is(dialog[open],.modal[open]) :is(.row,.actions,.toolbar){max-width:100%!important;gap:8px;flex-wrap:wrap}
+  /* Embedded utilities remain within the host column; no horizontal page pan. */
+  html body:not(.auth-locked)>main :is(section#menuview,section#menuview>iframe){max-width:100%!important;min-width:0!important;box-sizing:border-box!important}
+  html body:not(.auth-locked)>main #sysfunc .sysfunc-grid{min-width:0!important;max-width:100%!important}
+  html body:not(.auth-locked)>main #sysfunc .sysfunc-btn{min-width:0!important;max-width:100%!important}
+  html body:not(.auth-locked)>main #sysfunc .sysfunc-btn :is(b,small){overflow-wrap:anywhere}
+}
+@media screen and (min-width:761px) and (max-width:900px){
+  /* Portrait: favor content over the fixed sidebar; never hide menu labels. */
+  html body:not(.auth-locked)>nav{flex-basis:148px!important;width:148px!important;min-width:148px!important;max-width:148px!important}
+  html body:not(.auth-locked)>main{width:calc(100% - 148px)!important;padding-left:9px!important;padding-right:9px!important}
+  html body:not(.auth-locked)>main>.top>#tools.top-actions{gap:5px!important;padding:7px!important}
+  html body:not(.auth-locked)>main>.top>#tools.top-actions>:is(button,select,label){font-size:10px!important;padding:7px!important}
+  html body:not(.auth-locked) #home .home-analytics{grid-template-columns:minmax(0,1fr)!important}
+  html body:not(.auth-locked) #home .g4{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  html body:not(.auth-locked) #sysfunc .sysfunc-grid{grid-template-columns:minmax(0,1fr)!important}
+  html body[data-page="qr"]:not(.auth-locked) #qr>.qr224-tabs{gap:5px!important;padding-right:8px!important}
+  html body[data-page="qr"]:not(.auth-locked) #qr>.qr224-tabs>.btn{padding:6px 7px!important;font-size:10px!important}
+}
+@media screen and (min-width:901px) and (max-width:1180px){
+  html body:not(.auth-locked)>main #sysfunc .sysfunc-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  html body:not(.auth-locked)>main #home .home-analytics{gap:10px!important}
+}
+@media (prefers-reduced-motion:reduce){
+  @media screen and (min-width:761px) and (max-width:1180px){
+    html body:not(.auth-locked)>main :is(.card,.panel,.btn){scroll-behavior:auto!important}
+  }
+}
