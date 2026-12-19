@@ -8,7 +8,7 @@
  const round=n=>Math.round(n);
  const classify=url=>{
   try{const u=new URL(url,location.href);
-   if(u.hostname==='gfpwnqialcoopaugdqks.supabase.co')return 'supabase';
+   if(u.hostname === 'ljhfxjncqoqmqblwvdxm.supabase.co')return 'supabase';
    if(u.origin===location.origin&&u.pathname.startsWith('/api/'))return 'appApi';
    if(['cdnjs.cloudflare.com','cdn.jsdelivr.net'].includes(u.hostname))return 'cdn';
   }catch(_){}return null;
