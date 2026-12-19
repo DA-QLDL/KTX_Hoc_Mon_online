@@ -23,9 +23,8 @@
           "value": "SAMEORIGIN"
         },
         {
-          "key": "Content-Security-Policy-Report-Only",
-          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://gfpwnqialcoopaugdqks.supabase.co wss://gfpwnqialcoopaugdqks.supabase.co https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; worker-src 'self' blob:; frame-src 'self' blob:; media-src 'self' blob: data:"
-        }
+         "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://ljhfxjncqoqmqblwvdxm.supabase.co wss://ljhfxjncqoqmqblwvdxm.supabase.co https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; worker-src 'self' blob:; frame-src 'self' blob:; media-src 'self' blob: data:" }
       ]
     },
     {
