@@ -1,0 +1,23 @@
+/* Single definitive PC occupancy background palette, matching mobile. */
+@media (min-width:801px) {
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band]:not(.ru1-special) {
+    background-image: none !important;
+    background-repeat: no-repeat !important;
+    background-blend-mode: normal !important;
+    opacity: 1 !important;
+    border-width: 1.5px !important;
+    border-style: solid !important;
+  }
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-used="0"]:not(.ru1-special) {background:#edf1f5!important;background-color:#edf1f5!important;border-color:#cbd3db!important;color:#516272!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band="low"]:not([data-ktx-room-used="0"]):not(.ru1-special) {background:#d9faff!important;background-color:#d9faff!important;border-color:#00c5f0!important;color:#07506c!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band="medium"]:not(.ru1-special) {background:#fffac7!important;background-color:#fffac7!important;border-color:#e7d000!important;color:#665500!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band="high"]:not(.ru1-special) {background:#ffe6c9!important;background-color:#ffe6c9!important;border-color:#ff7900!important;color:#874000!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band="full"]:not(.ru1-special) {background:#ffd6d8!important;background-color:#ffd6d8!important;border-color:#f00000!important;color:#920000!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band="critical"]:not(.ru1-special) {background:#efd1f4!important;background-color:#efd1f4!important;border-color:#800080!important;color:#5d006b!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band]:not(.ru1-special) :is(.room-no,.room-no>b,.room-occ,.room-occ>b,.room-occ>small) {color:inherit!important;text-shadow:none!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band] .sex.m {color:#0966d4!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band] .sex.f {color:#c91864!important}
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell[data-ktx-room-band] .sex.mix {color:#b96500!important}
+  /* Distinguished uses keep their separate meaning. */
+  html body #home .roommap-card.heat164.heat165 .dg .rm > button.r.room-cell.ru1-special {background:var(--purpose-bg)!important;background-color:var(--purpose-bg)!important;border-color:var(--purpose-border)!important;color:var(--purpose-text)!important}
+}

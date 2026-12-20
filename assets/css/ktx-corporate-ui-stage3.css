@@ -1,0 +1,62 @@
+/* QLKTX Corporate Blue · Stage 3
+   Presentation only: worker directory and QR approval cards.
+   Preserve all JS hooks, Supabase RPC flows, validation and data operations. */
+:root{--cb3-navy:#1e3a5f;--cb3-blue:#2563eb;--cb3-line:#d9e4f2;--cb3-ink:#213b57;--cb3-muted:#64748b;--cb3-soft:#f3f7fc}
+/* Worker directory: search and filtering */
+#work .worker-panel{border:1px solid var(--cb3-line);border-radius:16px;box-shadow:0 4px 18px rgba(30,58,95,.045)}
+#work .worker-filters{gap:8px;align-items:center}
+#work .worker-filters select,#work .worker-search input{border:1px solid #cbd9ec!important;background:#fff;color:var(--cb3-ink);border-radius:10px!important;min-height:39px}
+#work .worker-filters select:focus,#work .worker-search input:focus{border-color:#2563eb!important;outline:2px solid rgba(37,99,235,.15);outline-offset:0}
+#work .worker-search{border-radius:11px;border-color:#cbd9ec;background:#fff;min-width:0}
+#work .worker-primary{gap:8px}
+#work #wl .ktx108-selectbar{padding:10px 12px!important;border-radius:12px;background:#f2f7ff;border:1px solid #dae6f7}
+#work #wl .ktx108-selectbar .btn{background:#fff;border-color:#c7d8ef;color:#214a79}
+#work #wl .ktx108-selectbar .mut{line-height:1.45}
+/* Large table remains a complete accessible data table, scrollable horizontally. */
+#work .ktx250-worker-table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--cb3-line);border-radius:12px;background:white;scrollbar-gutter:stable}
+#work .ktx250-worker-table-scroll .cmp2{border-collapse:separate;border-spacing:0;min-width:max-content;width:100%}
+#work .ktx250-worker-table-scroll .cmp2 tr:first-child th{position:sticky;top:0;z-index:3;background:#eaf2fe!important;color:#193e6e;font-weight:750;border-bottom:1px solid #cbdcf1}
+#work .ktx250-worker-table-scroll .cmp2 :is(th,td){vertical-align:middle;border-bottom-color:#edf1f7;padding-top:9px;padding-bottom:9px}
+#work .ktx250-worker-table-scroll .cmp2 tr.wkrow:hover td{background:#f5f9ff}
+#work .ktx250-worker-table-scroll .cmp2 th:first-child,#work .ktx250-worker-table-scroll .cmp2 td:first-child{position:sticky;left:0;z-index:2;background:white;min-width:42px;text-align:center}
+#work .ktx250-worker-table-scroll .cmp2 tr:first-child th:first-child{z-index:5;background:#eaf2fe!important}
+#work .ktx250-worker-table-scroll .cmp2 td:nth-child(3),#work .ktx250-worker-table-scroll .cmp2 th:nth-child(3){min-width:165px}
+#work .ktx250-worker-table-scroll .cmp2 .nm b{display:inline-block;white-space:nowrap;max-width:none;overflow:visible;text-overflow:clip;line-height:1.55;cursor:pointer;color:#164c93}
+#work .ktx250-worker-footer{padding:8px 2px;align-items:center}
+#work .ktx250-worker-footer :is(button,select){border-radius:8px}
+/* QR registrations: common card language, without altering grid positioning logic. */
+#qr #qb .qr-approval-panel{border:1px solid var(--cb3-line);border-radius:16px;box-shadow:0 4px 18px rgba(30,58,95,.04)}
+#qr #qb .qr-in-cards{gap:9px}
+#qr #qb .qr-in-card{border:1px solid #d8e4f3;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(30,58,95,.035);overflow:visible}
+#qr #qb .qr-in-card:hover{border-color:#a9c7ee;box-shadow:0 4px 13px rgba(30,58,95,.075)}
+#qr #qb .qr-in-person strong{color:#173e70;font-weight:750;overflow-wrap:normal;word-break:normal}
+#qr #qb .qr-in-meta{color:#536881;line-height:1.5}
+#qr #qb .qr-in-place strong{color:#1e4878}
+#qr #qb .qr-in-card-select input[type="checkbox"],#work input[type="checkbox"]{accent-color:var(--cb3-blue);width:16px;height:16px;cursor:pointer}
+#qr #qb .qr-in-actions button{border-radius:8px;font-weight:750;transition:box-shadow .15s ease,background .15s ease}
+#qr #qb .qr-in-actions button:focus-visible,#qr #qb .qr-in-card-select input:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+#qr #qb .qr-compact-pager{padding:10px 4px;gap:9px;border-top:1px solid #e7edf6;margin-top:13px}
+#qr #qb .qr-compact-pager :is(select,button){min-height:36px;border-radius:9px}
+#qr #qb .qr-out-match-bad,#qr #qb .qr-compact-alert{overflow-wrap:anywhere}
+@media(max-width:850px){
+  #work .worker-filters{gap:7px}
+  #work .worker-filters select{min-height:42px}
+  #work #wl .ktx108-selectbar{padding:9px!important}
+  #qr #qb .qr-in-cards{gap:8px}
+  #qr #qb .qr-in-card{border-radius:11px}
+}
+@media(max-width:570px){
+  #work .worker-panel{padding:9px}
+  #work .worker-search input{min-width:0;font-size:14px}
+  #work .ktx250-worker-table-scroll{border-radius:10px}
+  #work .ktx250-worker-table-scroll .cmp2 :is(th,td){padding-top:8px;padding-bottom:8px}
+  #work .ktx250-worker-footer{gap:7px}
+  #qr #qb .qr-approval-panel{padding:8px}
+  #qr #qb .qr-in-card-main{min-width:0}
+  #qr #qb .qr-in-person,#qr #qb .qr-in-contact,#qr #qb .qr-in-place{min-width:0}
+  #qr #qb .qr-in-person strong{font-size:13px;line-height:1.45}
+  #qr #qb .qr-in-meta{font-size:11px;line-height:1.4}
+  #qr #qb .qr-in-actions button{min-height:34px;padding:6px 9px}
+  #qr #qb .qr-compact-pager{justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){#qr #qb .qr-in-actions button{transition:none}}

@@ -1,0 +1,46 @@
+/* QLKTX — worker actions on PC: two independently right-aligned rows.
+   Each button uses its label width; the 8px spacing is uniform in both rows.
+   Replace prior six-column grid, whose shared column widths created uneven gaps. */
+@media (min-width:901px) {
+  html body[data-page="work"]:not(.auth-locked) main > .top {
+    display:flex!important; flex-flow:row nowrap!important; align-items:center!important;
+    gap:12px!important; min-height:98px!important; height:auto!important; overflow:visible!important;
+  }
+  html body[data-page="work"]:not(.auth-locked) main > .top > div:first-child {
+    flex:0 0 220px!important; min-width:0!important; max-width:220px!important;
+  }
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) {
+    display:flex!important; flex-flow:row wrap!important; justify-content:flex-end!important;
+    align-content:center!important; align-items:center!important;
+    column-gap:8px!important; row-gap:8px!important;
+    flex:1 1 auto!important; min-width:0!important; max-width:100%!important; width:auto!important;
+    margin:0 0 0 auto!important; padding:0!important; height:auto!important;
+    background:transparent!important; border:0!important; box-shadow:none!important;
+  }
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide)::before,
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide)::after {
+    display:none!important; content:none!important;
+  }
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) > .ktx-work-toolbar-row-break {
+    display:block!important; flex:0 0 100%!important; width:100%!important; height:0!important;
+    min-height:0!important; padding:0!important; margin:0!important; border:0!important;
+  }
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) > :is(button,label,select) {
+    display:inline-flex!important; position:static!important; inset:auto!important; transform:none!important;
+    flex:0 0 auto!important; width:max-content!important; min-width:0!important; max-width:none!important;
+    height:30px!important; min-height:30px!important; max-height:30px!important;
+    margin:0!important; padding:5px 9px!important; white-space:nowrap!important;
+    font-size:11px!important; line-height:1.15!important; gap:4px!important;
+    align-items:center!important; justify-content:center!important; box-sizing:border-box!important;
+    grid-row:auto!important; grid-column:auto!important; order:0!important;
+  }
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) > :is(#gk,#ktxRoomPurposeTop,#org256TopOpen,#org256TopList),
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) > .hide,
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) > [hidden] {display:none!important}
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) > #imode {width:180px!important}
+}
+@media (min-width:901px) and (max-width:1250px) {
+  html body[data-page="work"]:not(.auth-locked) main > .top {flex-direction:column!important;align-items:stretch!important}
+  html body[data-page="work"]:not(.auth-locked) main > .top > div:first-child {flex:auto!important;max-width:none!important}
+  html body[data-page="work"]:not(.auth-locked) main > .top > #tools#tools.top-actions:not(.hide) {flex:0 1 auto!important;align-self:flex-end!important}
+}

@@ -1,0 +1,55 @@
+/* QLKTX Corporate Blue - Stage 6: accessible interactions (presentation only).
+   No event handlers, data mutations, Supabase calls, or QR RPC changes. */
+:root { --cb6-focus:#2563eb; --cb6-blue:#2563eb; --cb6-ink:#1e3a5f; --cb6-border:#d8e3f1; }
+/* Distinguish disabled and busy controls while preserving native semantics. */
+button:disabled, .btn:disabled, input:disabled, select:disabled, textarea:disabled,
+button[aria-disabled="true"], .btn[aria-disabled="true"] { cursor:not-allowed; opacity:.55; box-shadow:none!important; }
+button[aria-busy="true"], .btn[aria-busy="true"], button.is-loading, .btn.is-loading { cursor:progress; position:relative; }
+button[aria-busy="true"]::after, .btn[aria-busy="true"]::after,
+button.is-loading::after, .btn.is-loading::after {
+  content:""; width:12px; height:12px; margin-inline-start:8px; display:inline-block;
+  border:2px solid currentColor; border-right-color:transparent;
+  border-radius:50%; vertical-align:-2px; animation:cb6-spin .7s linear infinite;
+}
+@keyframes cb6-spin {to{transform:rotate(360deg)}}
+/* Consistent focus: avoid relying on color alone or suppressing keyboard focus. */
+:where(button,.btn,input,select,textarea,a[href],summary,[role="button"]):focus-visible {
+  outline:2px solid var(--cb6-focus)!important; outline-offset:2px;
+}
+:where(input,select,textarea)[aria-invalid="true"] { border-color:#dc2626!important; box-shadow:0 0 0 1px #dc2626!important; }
+:where(input,select,textarea)[aria-invalid="true"]:focus-visible {outline-color:#b91c1c!important}
+/* Existing notification component: status remains driven by current app logic. */
+#toast.toast {max-width:min(460px,calc(100vw - 24px)); min-width:0;
+  border-radius:12px; padding:12px 16px; border:1px solid #cbd5e1;
+  box-shadow:0 14px 36px rgba(20,43,75,.18);font-size:13.5px;line-height:1.5;overflow-wrap:anywhere;}
+#toast.toast.ok {background:#effcf3!important;color:#166534!important;border-color:#bbebca!important}
+#toast.toast.er {background:#fff1f2!important;color:#9f1239!important;border-color:#fecdd3!important}
+#toast.toast.wn {background:#fffbeb!important;color:#92400e!important;border-color:#fde68a!important}
+#toast.toast .ti {flex:none; font-weight:800}
+/* Confirmation dialog: destructive action stays explicit, never auto-confirm. */
+#cfd {width:min(460px,calc(100vw - 24px));max-height:min(85dvh,640px);overflow:auto;
+  border:1px solid var(--cb6-border);border-radius:16px;padding:20px;
+  box-shadow:0 24px 64px rgba(15,23,42,.25);color:#243d5b;background:#fff;}
+#cfd::backdrop {background:rgba(12,29,53,.55);backdrop-filter:blur(2px)}
+#cfd #cft {color:var(--cb6-ink);font-size:18px;font-weight:800;line-height:1.35}
+#cfd #cfm {overflow-wrap:anywhere;line-height:1.6;color:#40546d;margin-top:10px}
+#cfd .row {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:22px}
+#cfd .row button {min-height:42px;padding-inline:16px;border-radius:10px}
+#cfd #cfn {background:#f8fafc;border:1px solid #ccd8e5;color:#294562}
+#cfd #cfy {background:#dc2626;color:white;border-color:#dc2626}
+/* Form and modal footers. Existing callbacks, IDs and click behavior are untouched. */
+:where(dialog.de,dialog.dv) :is(.vf,.step165-view-actions) {gap:9px;flex-wrap:wrap}
+:where(dialog.de,dialog.dv) :is(.vf,.step165-view-actions) .btn {min-height:40px}
+:where(dialog.de,dialog.dv) input:not([type="checkbox"]):not([type="radio"]),
+:where(dialog.de,dialog.dv) select,
+:where(dialog.de,dialog.dv) textarea {max-width:100%;min-width:0}
+/* Non-interactive progress indicators already in the application. */
+[role="status"], [aria-live] {overflow-wrap:anywhere}
+@media(max-width:600px) {
+  #cfd {padding:16px}
+  #cfd .row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #cfd .row button {min-width:0;width:100%;min-height:44px}
+  #toast.toast {font-size:13px;padding:11px 12px}
+  :where(dialog.de,dialog.dv) :is(.vf,.step165-view-actions) .btn {min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){button[aria-busy="true"]::after,.btn[aria-busy="true"]::after,button.is-loading::after,.btn.is-loading::after {animation-duration:2.2s}}
